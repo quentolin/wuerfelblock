@@ -20,10 +20,9 @@ Voraussetzung: Webspace mit PHP 7.4 oder neuer und der Erweiterung `pdo_sqlite`.
 1. Den Inhalt von `public/` auf den Webspace laden.
 2. Empfohlen: `config.example.php` zu `config.php` kopieren und einen Familien-Code eintragen.
    Der Familien-Code muss beim erstmaligen Öffnen der Seite auf einem neuen Gerät einmalig gesetzt werden, um in der richtigen Bestenliste zu speichern.
-   Wird kein Familien-Code gesetzt, entfällt dieser Schritt und jeder Spieler mit Zugriff auf die URL des Würfelblocks kommt auf dieselbe Bestenlsite.
+   Ohne Familien-Code kann jeder, der die Adresse kennt, die Bestenliste lesen und Spiele eintragen oder entfernen.
 4. Die Seite im Browser öffnen.
 
-Ohne Code kann jeder, der die Adresse kennt, die Bestenliste lesen und Spiele eintragen oder entfernen.
 
 ### Datenbank prüfen
 
