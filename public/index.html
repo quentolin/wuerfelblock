@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Würfelblock</title>
+<meta name="description" content="Digitaler Punkteblock für das Spiel mit fünf Würfeln, für Handy, Tablet und Laptop">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1d4a51">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Würfelblock">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <h1 class="brand">Würfelblock</h1>
+    <p class="turn" id="turn" aria-live="polite"></p>
+    <button class="iconbtn" data-act="menu" data-icon="menu" aria-label="Menü"></button>
+  </header>
+
+  <main class="stage">
+    <div class="sheet"><table id="block"></table><table id="block2" aria-label="Unterer Teil"></table></div>
+    <button class="btn main start" data-act="new">Spieler eintragen</button>
+    <aside class="side">
+      <button class="btn main" data-act="dice" data-icon="dice">Wurf eingeben</button>
+      <section class="panel"><h2>Stand</h2><ol class="rank" id="rank"></ol></section>
+      <div class="row2">
+        <button class="btn ghost" id="undo2" data-act="undo" data-icon="undo">Zurück</button>
+        <button class="btn ghost" data-act="new">Neues Spiel</button>
+      </div>
+      <button class="btn ghost" data-act="stats">Bestenliste</button>
+      <p class="keys"><kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> Feld wählen<br>Zahl tippen, <kbd>Enter</kbd> trägt ein<br><kbd>W</kbd> Würfel eingeben, <kbd>Entf</kbd> Feld leeren<br><kbd>Strg</kbd>+<kbd>Z</kbd> zurücknehmen</p>
+    </aside>
+  </main>
+
+  <nav class="dock">
+    <button class="btn ghost" id="undo" data-act="undo" data-icon="undo" aria-label="Rückgängig">Zurück</button>
+    <button class="btn main" data-act="dice" data-icon="dice">Wurf eingeben</button>
+    <button class="btn ghost" data-act="rank" data-icon="rank">Stand</button>
+  </nav>
+</div>
+<dialog id="dlg" tabindex="-1"></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<noscript><p style="color:#fff;padding:20px;position:fixed;inset:0">Der Würfelblock braucht JavaScript.</p></noscript>
+<script src="app.js"></script>
+</body>
+</html>
