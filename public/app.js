@@ -262,7 +262,7 @@ function render() {
   sheet.classList.toggle('split', split);
 
   const row = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells}</tr>`;
-  const lab = (ico, name, hint = '') => `<span class="lbl"><span class="ico">${ico}</span>${name}${hint ? `<span class="hint">${hint}</span>` : ''}</span>`;
+  const lab = (ico, name, hint = '', wrap = '') => `<span class="lbl${wrap}"><span class="ico">${ico}</span>${name}${hint ? `<span class="hint">${hint}</span>` : ''}</span>`;
   const sums = fn => g.players.map(p => `<td class="${cls(p)}">${fn(tot[p.id], p)}</td>`).join('');
   const num = v => `<div class="calc">${v}</div>`;
   const catRow = (c, ico) => row(lab(ico, c.name, c.hint), g.players.map(p => cellHTML(p, c, cls(p))).join(''));
@@ -277,8 +277,8 @@ function render() {
     }), 'sum split');
   let lower = LOWER.map(c => catRow(c, c.ico)).join('');
   if (cfg().bonusKniffel) {
-    lower += row(lab('+', '5er-Bonus', 'je ' + cfg().bonusKniffel), g.players.map(p =>
-      `<td class="${cls(p)}"><button class="cell" data-act="extra" data-p="${p.id}" aria-label="${esc(p.name)}, Bonus-Fünferpasch">${tot[p.id].extra || ''}</button></td>`).join(''));
+    lower += row(lab('+', '<span class="two">Weitere Fünferpasche</span>', 'je +' + cfg().bonusKniffel, ' wrap'), g.players.map(p =>
+      `<td class="${cls(p)}"><button class="cell" data-act="extra" data-p="${p.id}" aria-label="${esc(p.name)}, weitere Fünferpasche, Bonuspunkte">${tot[p.id].extra || ''}</button></td>`).join(''));
   }
   const lowerSum = row(lab('', 'Summe unten'), sums(t => num(t.lower + t.extra)), 'sum');
 
@@ -412,11 +412,13 @@ function cellDialog(pid, cid) {
 }
 
 function extraDialog(pid) {
-  const has = G().scores[pid].kniffel === 50, n = G().extra[pid] || 0;
-  openDialog('entry', `<span>${esc(playerName(pid))}</span>Bonus-Fünferpasch`,
-    has ? `<p>Bisher ${n}. Jeder weitere Fünferpasch zählt ${cfg().bonusKniffel} Punkte extra.</p>
+  const has = G().scores[pid].kniffel === 50, n = G().extra[pid] || 0, b = cfg().bonusKniffel;
+  openDialog('entry', `<span>${esc(playerName(pid))}</span>Weitere Fünferpasche`,
+    has ? `<p>Bisher ${n === 1 ? 'ein weiterer' : n + ' weitere'}, das sind ${n * b} Bonuspunkte.</p>
+           <p class="subhead">Wer nach dem ersten Fünferpasch noch einen würfelt, bekommt +${b} Punkte. Den Wurf trägt er zusätzlich in ein passendes Feld ein: oben bei der Augenzahl, sonst unten bei Dreierpasch, Viererpasch oder Chance. Ist nichts davon frei, streicht er ein Feld seiner Wahl.</p>
+           <p class="subhead">Am einfachsten geht das über „Würfeln“, dort führt die App durch beide Schritte.</p>
            <div class="pair"><button class="btn line" data-d="-1" ${n ? '' : 'disabled'}>Einen entfernen</button><button class="btn solid" data-d="1">Einen dazu</button></div>`
-        : '<p>Den Bonus gibt es erst, wenn im Feld Fünferpasch 50 Punkte stehen.</p>',
+        : '<p>Weitere Fünferpasche zählen erst, wenn im Feld Fünferpasch 50 Punkte stehen.</p>',
     b => { if (b.dataset.d) { closeDialog(); setExtra(pid, n + Number(b.dataset.d)); } });
 }
 
@@ -424,7 +426,7 @@ function extraDialog(pid) {
 function diceDialog() {
   if (!G()) return;
   if (isOver()) return toast('Alle Felder sind voll');
-  let pid = R ? R.me : currentPlayer().id, dice = [];
+  let pid = R ? R.me : currentPlayer().id, dice = [], bonusDone = false;
   const draw = () => {
     const open = CATS.filter(c => G().scores[pid][c.id] === undefined);
     let list = '<p class="subhead">Tippe alle fünf Würfel an, dann siehst du, was sie in jedem freien Feld bringen.</p>';
@@ -433,10 +435,20 @@ function diceDialog() {
       const btn = ({c, v}) => `<button class="choice${v ? '' : ' zero'}" data-c="${c.id}" data-v="${v}">${c.name}<b>${v || '—'}</b></button>`;
       const good = scored.filter(x => x.v).sort((a, b) => b.v - a.v), zero = scored.filter(x => !x.v);
       list = '';
-      if (cfg().bonusKniffel && new Set(dice).size === 1 && G().scores[pid].kniffel === 50)
-        list += `<button class="btn solid wide" data-bonus>Bonus-Fünferpasch +${cfg().bonusKniffel} gutschreiben</button>`;
-      if (good.length) list += `<p class="subhead">Eintragen</p><div class="choices">${good.map(btn).join('')}</div>`;
-      if (zero.length) list += `<p class="subhead">Streichen</p><div class="choices">${zero.map(btn).join('')}</div>`;
+      const further = cfg().bonusKniffel && new Set(dice).size === 1 && G().scores[pid].kniffel === 50;
+      if (further) {
+        const bonus = cfg().bonusKniffel, face = dice[0], match = good.filter(x => x.c.face).concat(good.filter(x => !x.c.face));
+        list += `<p class="subhead step"><b>Weiterer Fünferpasch.</b> Zwei Schritte:</p>`
+          + (bonusDone
+            ? `<div class="bonusdone"><span>✓ Bonus +${bonus} notiert</span><button data-unbonus>zurücknehmen</button></div>`
+            : `<button class="btn solid wide" data-bonus>1. Bonus +${bonus} gutschreiben</button>`);
+        if (match.length) list += `<p class="subhead step"><b>2. Wurf eintragen</b> in ein passendes Feld: oben bei den ${face}ern, sonst Dreierpasch, Viererpasch oder Chance.</p><div class="choices">${match.map(btn).join('')}</div>`;
+        else list += `<p class="subhead step"><b>2. Kein passendes Feld mehr frei.</b> Streiche ein Feld deiner Wahl.</p>`;
+        if (zero.length) list += `<p class="subhead">${match.length ? 'Streichen, nur wenn nichts passt' : 'Streichen'}</p><div class="choices">${zero.map(btn).join('')}</div>`;
+      } else {
+        if (good.length) list += `<p class="subhead">Eintragen</p><div class="choices">${good.map(btn).join('')}</div>`;
+        if (zero.length) list += `<p class="subhead">Streichen</p><div class="choices">${zero.map(btn).join('')}</div>`;
+      }
     }
     const who = !R && G().players.length > 1 ? `<div class="who">${G().players.filter(p => filled(p.id) < CATS.length).map(p =>
       `<button data-who="${p.id}" aria-pressed="${p.id === pid}">${esc(p.name)}</button>`).join('')}</div>` : '';
@@ -446,11 +458,17 @@ function diceDialog() {
         : '<span class="slot"></span>').join('')}</div>
       <div class="faces">${[1,2,3,4,5,6].map(n => `<button data-face="${n}" aria-label="${n} gewürfelt" ${dice.length === 5 ? 'disabled' : ''}>${die(n)}</button>`).join('')}</div>
       ${list}`, b => {
-        if (b.dataset.face) dice.push(Number(b.dataset.face));
-        else if (b.dataset.rm) dice.splice(Number(b.dataset.rm), 1);
-        else if (b.dataset.who) pid = b.dataset.who;
-        else if (b.hasAttribute('data-bonus')) { setExtra(pid, (G().extra[pid] || 0) + 1); toast('Bonus notiert. Jetzt noch ein Feld wählen.'); dice = []; }
-        else if (b.dataset.c) { closeDialog(); return setScore(pid, b.dataset.c, Number(b.dataset.v)); }
+        if (b.dataset.face) { dice.push(Number(b.dataset.face)); bonusDone = false; }
+        else if (b.dataset.rm) { dice.splice(Number(b.dataset.rm), 1); bonusDone = false; }
+        else if (b.dataset.who) { pid = b.dataset.who; bonusDone = false; }
+        else if (b.hasAttribute('data-bonus')) { setExtra(pid, (G().extra[pid] || 0) + 1); bonusDone = true; }
+        else if (b.hasAttribute('data-unbonus')) { setExtra(pid, Math.max(0, (G().extra[pid] || 0) - 1)); bonusDone = false; }
+        else if (b.dataset.c) {
+          const owed = cfg().bonusKniffel && !bonusDone && dice.length === 5 && new Set(dice).size === 1 && G().scores[pid].kniffel === 50;
+          closeDialog();
+          if (owed) { setExtra(pid, (G().extra[pid] || 0) + 1); toast('Bonus +' + cfg().bonusKniffel + ' und Eintrag notiert'); }
+          return setScore(pid, b.dataset.c, Number(b.dataset.v));
+        }
         else return;
         draw();
       });
@@ -649,8 +667,9 @@ function menuDialog() {
     <button data-go="stats">Bestenliste</button>
     ${document.documentElement.requestFullscreen ? '<button data-go="full">Vollbild an/aus</button>' : ''}
     <div class="set">Aussehen ${seg('theme', [['auto','Auto'],['light','Hell'],['dark','Dunkel']])}</div>
-    ${R ? '' : `<div class="set">Bonus je weiterem Fünferpasch ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>
+    ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>
     <div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>`}
+    ${cfg().bonusKniffel ? `<p class="rulenote">Weiterer Fünferpasch: +${cfg().bonusKniffel} Bonus, und den Wurf zusätzlich in ein passendes Feld eintragen (oben bei der Augenzahl, sonst Dreierpasch, Viererpasch oder Chance). Ist nichts frei, ein Feld streichen.</p>` : ''}
     ${'wakeLock' in navigator ? `<div class="set">Bildschirm anlassen ${onoff('wake')}</div>` : ''}
   </div>`, b => {
     if (b.dataset.set) {
@@ -933,7 +952,7 @@ function newGameSheet() {
         <span class="mtxt"><b>Jeder am eigenen Handy</b><small>Du legst einen Raum an, die anderen kommen per Link oder QR-Code dazu. Braucht Netz.</small></span><i class="radio"></i></button>
     </div>
     <button class="btn solid wide" data-next>Weiter</button>
-    <button class="btn quiet wide" data-code>Ich habe einen Raumcode</button>`, b => {
+    <button class="btn line wide" data-code>Ich habe einen Raumcode</button>`, b => {
       if (b.dataset.m) { mode = b.dataset.m; const y = dlg.scrollTop; draw(); dlg.scrollTop = y; }
       else if (b.hasAttribute('data-next')) { closeDialog(); mode === 'room' ? hostDialog() : playersDialog('new'); }
       else if (b.hasAttribute('data-code')) codeEntryDialog();
@@ -978,7 +997,7 @@ async function enterRoom(body) {
 }
 function hostDialog() {
   const s = db.settings;
-  const rules = `Es gelten deine Regeln: Bonus je weiterem Fünferpasch ${s.bonusKniffel ? s.bonusKniffel : 'aus'}, Fünferpasch ${s.kniffelFull ? 'zählt' : 'zählt nicht'} als Full House.`;
+  const rules = `Es gelten deine Regeln: Bonus für weitere Fünferpasche ${s.bonusKniffel ? s.bonusKniffel : 'aus'}, Fünferpasch ${s.kniffelFull ? 'zählt' : 'zählt nicht'} als Full House.`;
   const chips = db.names.slice(0, 6);
   const create = () => {
     const name = dlg.querySelector('#hn').value.trim();

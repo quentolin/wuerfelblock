@@ -14,6 +14,19 @@ Digitaler Punkteblock für das Würfelspiel mit fünf Würfeln, für Handy, Tabl
 - Als Web-App installierbar (über https) und offline nutzbar
 - Keine Anfragen an fremde Server
 
+## Weitere Fünferpasche
+
+Wer schon 50 Punkte im Feld Fünferpasch hat und noch einen Fünferpasch würfelt, macht zwei Dinge
+(Meisterschaftsregel der aktuellen Schmidt-Anleitung):
+
+1. Den Bonus gutschreiben, in der Zeile "Weitere Fünferpasche" (im Menü einstellbar: aus, 50 oder 100).
+2. Den Wurf zusätzlich in ein passendes freies Feld eintragen: oben bei der Augenzahl, sonst unten bei
+   Dreierpasch, Viererpasch oder Chance. Full House und Straßen zählen dafür nicht, außer die Option
+   "Fünferpasch zählt als Full House" ist an. Ist nichts davon frei, streicht man ein Feld nach Wahl.
+
+Im Würfel-Dialog führt die App durch beide Schritte. Die Reihenfolge "oben zuerst" ist eine Empfehlung der App,
+die Anleitung schreibt sie nicht vor. Die Option "100" entspricht älteren Regelfassungen und dem amerikanischen Original.
+
 ## Installation
 
 Voraussetzung: Webspace mit PHP 7.4 oder neuer und der Erweiterung `pdo_sqlite`.
@@ -41,7 +54,7 @@ ohne Netz. "Jeder am eigenen Handy" legt einen Raum auf dem Server an:
   Die anderen öffnen den Link (oder tippen den Code unter "Ich habe einen Raumcode") und tragen ihren Namen ein.
 - Jeder trägt nur in seiner eigenen Spalte ein. Der Spielleiter darf auch fremde Felder korrigieren.
 - Die Geräte fragen alle zwei Sekunden den Server, es sind keine WebSockets nötig.
-  Die Regeln (Bonus je weiterem Fünferpasch, Fünferpasch als Full House) legt der Spielleiter beim Anlegen fest.
+  Die Regeln (Bonus für weitere Fünferpasche, Fünferpasch als Full House) legt der Spielleiter beim Anlegen fest.
 - Wer später kommt, kann bis zum ersten Eintrag noch einsteigen. Wer die Seite neu lädt, bleibt im Raum.
   Hat jemand sein Gerät gewechselt, tippt er im Beitrittsdialog auf seinen Namen (möglich, wenn der Platz seit 20 Sekunden still ist).
 - Sind alle Felder voll, trägt der Server das Ergebnis selbst in die Bestenliste ein. Der Spielleiter startet die Revanche.
