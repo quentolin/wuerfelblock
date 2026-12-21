@@ -51,7 +51,7 @@ function scoreRoll(dice, cat, kniffelAsFull) {
 /* ---------- Speicher ---------- */
 const KEY = 'kniffelblock.v1';
 // history ist der lokale Zwischenstand der Server-Bestenliste, queue wartet noch auf die Übertragung
-const defaults = () => ({game:null, settings:{theme:'auto', bonusKniffel:0, kniffelFull:false, wake:true}, history:[], names:[], queue:null, sent:null, code:''});
+const defaults = () => ({game:null, settings:{theme:'auto', bonusKniffel:0, kniffelFull:false, wake:true}, history:[], names:[], queue:null, sent:null, code:'', room:null});
 let db = defaults();
 try {
   const saved = JSON.parse(localStorage.getItem(KEY));
@@ -132,6 +132,8 @@ const ICON = {
   dice:'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" stroke-width="2.8"/>',
   rank:'<path d="M5 20v-7M12 20V4M19 20v-11" stroke-width="3"/>',
   up:'<path d="M6 14l6-6 6 6"/>',
+  phone:'<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/>',
+  phones:'<rect x="2.5" y="7" width="9" height="14" rx="2"/><rect x="12.5" y="3" width="9" height="14" rx="2"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 
@@ -139,8 +141,10 @@ const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 let undoStack = [];
 let fresh = null;              // zuletzt geschriebenes Feld (für die Schreib-Animation)
 let announcedEnd = null;
-const G = () => db.game;
-const T = pid => totals(G(), pid, db.settings.bonusKniffel);
+let R = null;                  // Raum, in dem dieses Gerät gerade spielt (siehe Mehrspieler)
+const cfg = () => R ? R.settings : db.settings;
+const G = () => R ? R.game : db.game;
+const T = pid => totals(G(), pid, cfg().bonusKniffel);
 const filled = pid => Object.keys(G().scores[pid] || {}).length;
 const isOver = () => !!G() && G().players.every(p => filled(p.id) === CATS.length);
 const playerName = pid => G().players.find(p => p.id === pid).name;
@@ -171,6 +175,7 @@ function mutate(fn) {
   checkEnd();
 }
 function undo() {
+  if (R) return roomUndo();
   if (!undoStack.length) return;
   db.game = JSON.parse(undoStack.pop());
   fresh = null;
@@ -178,6 +183,7 @@ function undo() {
   syncHistory(); save(); render(); toast('Zurückgenommen');
 }
 function setScore(pid, cid, value) {
+  if (R) return roomSet(pid, cid, value);
   fresh = value === null ? null : pid + ':' + cid;
   mutate(g => {
     if (value === null) delete g.scores[pid][cid];
@@ -187,7 +193,7 @@ function setScore(pid, cid, value) {
   if (navigator.vibrate) navigator.vibrate(12);
 }
 function syncHistory() {
-  if (!G()) return;
+  if (!G() || R) return;   // Raum-Spiele trägt der Server selbst in die Bestenliste ein
   const id = G().id;
   const known = db.history.find(h => h.id === id);
   const sent = db.sent && db.sent.id === id ? db.sent : null;
@@ -213,6 +219,10 @@ function queue(op) {
     if (server.state === 'code') toast('Für die Bestenliste den Code eingeben: Menü, Bestenliste');
   });
 }
+function setExtra(pid, n) {
+  if (R) return roomExtra(pid, n);
+  mutate(g => g.extra[pid] = Math.max(0, n));
+}
 function newGame(players, starter) {
   db.game = {id: uid(), starter, players, extra:{}, scores: Object.fromEntries(players.map(p => [p.id, {}]))};
   undoStack = []; fresh = null; announcedEnd = null;
@@ -223,23 +233,26 @@ function newGame(players, starter) {
 /* ---------- Block zeichnen ---------- */
 const compact = matchMedia('(orientation: landscape) and (max-height: 520px)');
 const STRIKE = '<path d="M4 27 C 18 24, 34 16, 56 5"/>';
-function cellHTML(p, c, now) {
+function cellHTML(p, c, cls) {
   const v = G().scores[p.id][c.id];
   const isFresh = fresh === p.id + ':' + c.id;
   let inner = '', say = 'leer';
   if (v === 0) { inner = `<svg class="strike${isFresh ? ' fresh' : ''}" viewBox="0 0 60 32" aria-hidden="true">${STRIKE}</svg>`; say = 'gestrichen'; }
   else if (v !== undefined) { inner = `<span class="v${isFresh ? ' fresh' : ''}">${v}</span>`; say = v + ' Punkte'; }
-  return `<td class="${now ? 'now' : ''}"><button class="cell" data-act="cell" data-p="${p.id}" data-c="${c.id}" aria-label="${esc(p.name)}, ${c.name}: ${say}">${inner}</button></td>`;
+  return `<td class="${cls}"><button class="cell" data-act="cell" data-p="${p.id}" data-c="${c.id}" aria-label="${esc(p.name)}, ${c.name}: ${say}">${inner}</button></td>`;
 }
 
 function render() {
   const g = G();
   document.body.classList.toggle('empty', !g);
   $('#undo').disabled = $('#undo2').disabled = !undoStack.length;
-  if (!g) { $('#block').innerHTML = $('#block2').innerHTML = ''; $('#turn').textContent = ''; return; }
+  if (!g) { $('#block').innerHTML = $('#block2').innerHTML = ''; $('#turn').textContent = ''; liveStrip(); return; }
+  liveStrip();
 
   const over = isOver(), cur = over ? null : currentPlayer();
   const now = p => !!cur && p.id === cur.id && g.players.length > 1;
+  const seat = p => R ? R.players.find(q => q.id === p.id) : null;
+  const cls = p => [now(p) ? 'now' : '', R && p.id === R.me ? 'me' : '', R && seat(p) && !seat(p).online ? 'off' : ''].join(' ').trim();
   const tot = Object.fromEntries(g.players.map(p => [p.id, T(p.id)]));
   const best = Math.max(...g.players.map(p => tot[p.id].total));
   const sheet = $('.sheet'), scroll = [sheet.scrollLeft, sheet.scrollTop];
@@ -250,9 +263,9 @@ function render() {
 
   const row = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells}</tr>`;
   const lab = (ico, name, hint = '') => `<span class="lbl"><span class="ico">${ico}</span>${name}${hint ? `<span class="hint">${hint}</span>` : ''}</span>`;
-  const sums = fn => g.players.map(p => `<td class="${now(p) ? 'now' : ''}">${fn(tot[p.id], p)}</td>`).join('');
+  const sums = fn => g.players.map(p => `<td class="${cls(p)}">${fn(tot[p.id], p)}</td>`).join('');
   const num = v => `<div class="calc">${v}</div>`;
-  const catRow = (c, ico) => row(lab(ico, c.name, c.hint), g.players.map(p => cellHTML(p, c, now(p))).join(''));
+  const catRow = (c, ico) => row(lab(ico, c.name, c.hint), g.players.map(p => cellHTML(p, c, cls(p))).join(''));
 
   const upper = UPPER.map(c => catRow(c, miniDie(c.face))).join('')
     + row(lab('', 'Summe oben'), sums(t => num(t.upper)), 'sum')
@@ -263,9 +276,9 @@ function render() {
       return `<div class="calc need" title="Es fehlen ${BONUS_AT - t.upper} Punkte">noch ${BONUS_AT - t.upper}${d ? `<i class="${t.par < 0 ? 'behind' : ''}">${d}</i>` : ''}</div>`;
     }), 'sum split');
   let lower = LOWER.map(c => catRow(c, c.ico)).join('');
-  if (db.settings.bonusKniffel) {
-    lower += row(lab('+', '5er-Bonus', 'je ' + db.settings.bonusKniffel), g.players.map(p =>
-      `<td class="${now(p) ? 'now' : ''}"><button class="cell" data-act="extra" data-p="${p.id}" aria-label="${esc(p.name)}, Bonus-Fünferpasch">${tot[p.id].extra || ''}</button></td>`).join(''));
+  if (cfg().bonusKniffel) {
+    lower += row(lab('+', '5er-Bonus', 'je ' + cfg().bonusKniffel), g.players.map(p =>
+      `<td class="${cls(p)}"><button class="cell" data-act="extra" data-p="${p.id}" aria-label="${esc(p.name)}, Bonus-Fünferpasch">${tot[p.id].extra || ''}</button></td>`).join(''));
   }
   const lowerSum = row(lab('', 'Summe unten'), sums(t => num(t.lower + t.extra)), 'sum');
 
@@ -274,7 +287,7 @@ function render() {
 
   const cols = `<colgroup><col class="lab">${g.players.map(() => '<col class="ply">').join('')}</colgroup>`;
   const head = corner => `<thead><tr><th class="corner" scope="col">${corner}</th>${g.players.map(p =>
-    `<th scope="col" class="${now(p) ? 'now' : ''}"><button class="name" data-act="players">${esc(p.name)}</button></th>`).join('')}</tr></thead>`;
+    `<th scope="col" class="${cls(p)}"><button class="name" data-act="players">${esc(p.name)}${R && p.id === R.me ? '<small>du</small>' : ''}</button></th>`).join('')}</tr></thead>`;
   const round = `Runde ${Math.min(CATS.length, Math.min(...g.players.map(p => filled(p.id))) + 1)} von ${CATS.length}`;
   $('#block').innerHTML = cols + head(round)
     + `<tbody>${upper}${split ? lowerSum : lower + lowerSum}</tbody><tfoot>${foot}</tfoot>`;
@@ -287,6 +300,7 @@ function render() {
   sizeRows();
 
   $('#turn').innerHTML = over ? '<b>Spiel beendet</b>'
+    : R && cur.id === R.me ? '<b>Du</b> bist dran'
     : g.players.length > 1 ? `<b>${esc(cur.name)}</b> ist dran` : '';
   $('#rank').innerHTML = ranking().map(p =>
     `<li><span class="pos">${p.pos}.</span><span class="n">${esc(p.name)}</span><small>${p.open ? p.open + ' offen' : 'fertig'}</small><span class="t">${p.total}</span></li>`).join('');
@@ -314,7 +328,7 @@ function sizeRows() {
   const stage = $('.stage');
   const style = getComputedStyle(stage);
   const h = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - 6;
-  const extra = db.settings.bonusKniffel ? 1 : 0;
+  const extra = cfg().bonusKniffel ? 1 : 0;
   let r;
   if ($('.sheet').classList.contains('split')) r = Math.max(26, Math.floor(h / 11.2));
   else {
@@ -328,11 +342,12 @@ function sizeRows() {
 /* ---------- Dialoge ---------- */
 const dlg = $('#dlg');
 let keyHandler = null;
-function openDialog(kind, title, html, onClick) {
+function openDialog(kind, title, html, onClick, sticky) {
   keyHandler = null;
-  dlg.innerHTML = `<div class="dlg ${kind}"><div class="dlg-head"><h2>${title}</h2><button class="iconbtn" data-close aria-label="Schließen">${icon('close')}</button></div>${html}</div>`;
+  // sticky: lässt sich nicht wegtippen (Warteraum), nur über die Knöpfe darin verlassen
+  dlg.innerHTML = `<div class="dlg ${kind}${sticky ? ' sticky' : ''}"><div class="dlg-head"><h2>${title}</h2>${sticky ? '' : `<button class="iconbtn" data-close aria-label="Schließen">${icon('close')}</button>`}</div>${html}</div>`;
   dlg.onclick = e => {
-    if (e.target === dlg || e.target.closest('[data-close]')) return closeDialog();
+    if (!sticky && (e.target === dlg || e.target.closest('[data-close]'))) return closeDialog();
     const b = e.target.closest('button');
     if (b && onClick) onClick(b);
   };
@@ -343,6 +358,7 @@ function closeDialog() { if (dlg.open) dlg.close(); }
 // 'close' kommt verzögert: nur aufräumen, wenn nicht schon der nächste Dialog offen ist
 dlg.addEventListener('close', () => { if (!dlg.open) keyHandler = null; });
 dlg.addEventListener('keydown', e => { if (keyHandler) keyHandler(e); });
+dlg.addEventListener('cancel', e => { if (dlg.querySelector('.dlg.sticky')) e.preventDefault(); });
 
 function confirmDialog(title, text, yes, fn) {
   openDialog('confirm', title, `<p>${text}</p><div class="pair"><button class="btn line" data-close>Abbrechen</button><button class="btn solid" data-yes>${yes}</button></div>`,
@@ -351,6 +367,7 @@ function confirmDialog(title, text, yes, fn) {
 
 /* Ein Feld ausfüllen */
 function cellDialog(pid, cid) {
+  if (R && !mayEdit(pid)) return toast('Das ist die Spalte von ' + playerName(pid));
   const c = CAT[cid], v = G().scores[pid][cid];
   const opt = (val, big, small = '') => `<button class="opt" data-v="${val}" aria-pressed="${v === val}"><b>${big}</b>${small ? `<small>${small}</small>` : ''}</button>`;
   let html = '', allowed = [];
@@ -367,6 +384,7 @@ function cellDialog(pid, cid) {
   }
   if (v !== undefined) html += `<button class="btn quiet wide" data-v="clear">Feld leeren</button>`;
   html += `<p class="typed-note" aria-live="polite"></p>`;
+  if (R && pid !== R.me) html = `<p class="note">Du bist Spielleiter und darfst auch Einträge der anderen ändern. ${esc(playerName(pid))} sieht die Änderung sofort.</p>` + html;
 
   const write = val => { closeDialog(); setScore(pid, cid, val); };
   openDialog('entry', `<span>${esc(playerName(pid))}</span>${c.name}`, html, b => {
@@ -396,31 +414,31 @@ function cellDialog(pid, cid) {
 function extraDialog(pid) {
   const has = G().scores[pid].kniffel === 50, n = G().extra[pid] || 0;
   openDialog('entry', `<span>${esc(playerName(pid))}</span>Bonus-Fünferpasch`,
-    has ? `<p>Bisher ${n}. Jeder weitere Fünferpasch zählt ${db.settings.bonusKniffel} Punkte extra.</p>
+    has ? `<p>Bisher ${n}. Jeder weitere Fünferpasch zählt ${cfg().bonusKniffel} Punkte extra.</p>
            <div class="pair"><button class="btn line" data-d="-1" ${n ? '' : 'disabled'}>Einen entfernen</button><button class="btn solid" data-d="1">Einen dazu</button></div>`
         : '<p>Den Bonus gibt es erst, wenn im Feld Fünferpasch 50 Punkte stehen.</p>',
-    b => { if (b.dataset.d) { closeDialog(); mutate(g => g.extra[pid] = Math.max(0, n + Number(b.dataset.d))); } });
+    b => { if (b.dataset.d) { closeDialog(); setExtra(pid, n + Number(b.dataset.d)); } });
 }
 
 /* Würfel antippen, Feld aussuchen */
 function diceDialog() {
   if (!G()) return;
   if (isOver()) return toast('Alle Felder sind voll');
-  let pid = currentPlayer().id, dice = [];
+  let pid = R ? R.me : currentPlayer().id, dice = [];
   const draw = () => {
     const open = CATS.filter(c => G().scores[pid][c.id] === undefined);
     let list = '<p class="subhead">Tippe alle fünf Würfel an, dann siehst du, was sie in jedem freien Feld bringen.</p>';
     if (dice.length === 5) {
-      const scored = open.map(c => ({c, v: scoreRoll(dice, c, db.settings.kniffelFull)}));
+      const scored = open.map(c => ({c, v: scoreRoll(dice, c, cfg().kniffelFull)}));
       const btn = ({c, v}) => `<button class="choice${v ? '' : ' zero'}" data-c="${c.id}" data-v="${v}">${c.name}<b>${v || '—'}</b></button>`;
       const good = scored.filter(x => x.v).sort((a, b) => b.v - a.v), zero = scored.filter(x => !x.v);
       list = '';
-      if (db.settings.bonusKniffel && new Set(dice).size === 1 && G().scores[pid].kniffel === 50)
-        list += `<button class="btn solid wide" data-bonus>Bonus-Fünferpasch +${db.settings.bonusKniffel} gutschreiben</button>`;
+      if (cfg().bonusKniffel && new Set(dice).size === 1 && G().scores[pid].kniffel === 50)
+        list += `<button class="btn solid wide" data-bonus>Bonus-Fünferpasch +${cfg().bonusKniffel} gutschreiben</button>`;
       if (good.length) list += `<p class="subhead">Eintragen</p><div class="choices">${good.map(btn).join('')}</div>`;
       if (zero.length) list += `<p class="subhead">Streichen</p><div class="choices">${zero.map(btn).join('')}</div>`;
     }
-    const who = G().players.length > 1 ? `<div class="who">${G().players.filter(p => filled(p.id) < CATS.length).map(p =>
+    const who = !R && G().players.length > 1 ? `<div class="who">${G().players.filter(p => filled(p.id) < CATS.length).map(p =>
       `<button data-who="${p.id}" aria-pressed="${p.id === pid}">${esc(p.name)}</button>`).join('')}</div>` : '';
     openDialog('roll', 'Was wurde gewürfelt?', `${who}
       <div class="tray">${[0,1,2,3,4].map(i => dice[i]
@@ -431,7 +449,7 @@ function diceDialog() {
         if (b.dataset.face) dice.push(Number(b.dataset.face));
         else if (b.dataset.rm) dice.splice(Number(b.dataset.rm), 1);
         else if (b.dataset.who) pid = b.dataset.who;
-        else if (b.hasAttribute('data-bonus')) { mutate(g => g.extra[pid] = (g.extra[pid] || 0) + 1); toast('Bonus notiert. Jetzt noch ein Feld wählen.'); dice = []; }
+        else if (b.hasAttribute('data-bonus')) { setExtra(pid, (G().extra[pid] || 0) + 1); toast('Bonus notiert. Jetzt noch ein Feld wählen.'); dice = []; }
         else if (b.dataset.c) { closeDialog(); return setScore(pid, b.dataset.c, Number(b.dataset.v)); }
         else return;
         draw();
@@ -515,12 +533,14 @@ function playersDialog(mode) {
 }
 
 function startNew() {
+  if (R) return confirmDialog('Raum verlassen?', `Du verlässt Raum ${R.code}. Die anderen spielen weiter.`, 'Verlassen', () => { leaveRoom(); newGameSheet(); });
   // der alte Block bleibt, bis wirklich ein neues Spiel gestartet wird
   const running = G() && !isOver() && G().players.some(p => filled(p.id));
-  running ? confirmDialog('Neues Spiel?', 'Beim Start wird der angefangene Block verworfen.', 'Weiter', () => playersDialog('new'))
-          : playersDialog('new');
+  running ? confirmDialog('Neues Spiel?', 'Beim Start wird der angefangene Block verworfen.', 'Weiter', newGameSheet)
+          : newGameSheet();
 }
 function rematch() {
+  if (R) return R.host ? roomAgain() : toast('Die Revanche startet der Spielleiter');
   const g = G();
   closeDialog();
   newGame(g.players.map(p => ({id: uid(), name: p.name})), (g.starter + 1) % g.players.length);
@@ -533,10 +553,11 @@ function finalDialog() {
   const title = r.length === 1 ? `<span>${esc(r[0].name)}</span>${r[0].total} Punkte`
     : `<span>${winners.map(p => esc(p.name)).join(' und ')}</span>${winners.length > 1 ? 'gewinnen gemeinsam' : 'gewinnt'}`;
   openDialog('final', title, `<ol class="rank">${r.map(p => `<li><span class="pos">${p.pos}.</span><span class="n">${esc(p.name)}</span><span class="t">${p.total}</span></li>`).join('')}</ol>
-    <button class="btn solid wide" data-again>Revanche</button>
+    ${R && !R.host ? '<p class="typed-note">Der Spielleiter kann eine Revanche starten.</p>' : '<button class="btn solid wide" data-again>Revanche</button>'}
     <div class="pair"><button class="btn line" data-share>Ergebnis teilen</button><button class="btn line" data-close>Block ansehen</button></div>`,
     b => { if (b.hasAttribute('data-again')) rematch(); if (b.hasAttribute('data-share')) share(); });
-  dlg.querySelector('[data-again]').focus();
+  const again = dlg.querySelector('[data-again]');
+  if (again) again.focus();
 }
 function checkEnd() {
   if (!isOver()) { announcedEnd = null; return; }
@@ -621,13 +642,15 @@ function menuDialog() {
   const onoff = key => seg(key, [[false, 'Aus'], [true, 'An']]);
   openDialog('settings', 'Menü', `<div class="menu">
     <button data-go="new">Neues Spiel</button>
-    ${G() ? '<button data-go="players">Mitspieler ändern</button><button data-go="share">Zwischenstand teilen</button>' : ''}
-    ${G() && isOver() ? '<button data-go="again">Revanche</button>' : ''}
+    ${G() && !R ? '<button data-go="players">Mitspieler ändern</button>' : ''}
+    ${G() ? '<button data-go="share">Zwischenstand teilen</button>' : ''}
+    ${G() && isOver() && (!R || R.host) ? '<button data-go="again">Revanche</button>' : ''}
+    ${R ? '<button data-go="leave">Raum verlassen</button>' : ''}
     <button data-go="stats">Bestenliste</button>
     ${document.documentElement.requestFullscreen ? '<button data-go="full">Vollbild an/aus</button>' : ''}
     <div class="set">Aussehen ${seg('theme', [['auto','Auto'],['light','Hell'],['dark','Dunkel']])}</div>
-    <div class="set">Bonus je weiterem Fünferpasch ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>
-    <div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>
+    ${R ? '' : `<div class="set">Bonus je weiterem Fünferpasch ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>
+    <div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>`}
     ${'wakeLock' in navigator ? `<div class="set">Bildschirm anlassen ${onoff('wake')}</div>` : ''}
   </div>`, b => {
     if (b.dataset.set) {
@@ -640,12 +663,374 @@ function menuDialog() {
     if (!go) return;
     closeDialog();
     if (go === 'new') startNew();
+    if (go === 'leave') confirmDialog('Raum verlassen?', `Du verlässt Raum ${R.code}. Wenn du zurück willst, tippst du im Raum auf deinen Namen.`, 'Verlassen', () => { leaveRoom(); if (!G()) newGameSheet(); });
     if (go === 'players') playersDialog('edit');
     if (go === 'share') share();
     if (go === 'again') rematch();
     if (go === 'stats') statsDialog();
     if (go === 'full') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
   });
+}
+
+/* ---------- Mehrspieler: Räume auf dem Server ---------- */
+// Jeder spielt am eigenen Handy. Der Server hält den Block des Raums, die Geräte fragen alle 2 Sekunden nach.
+const POLL_MS = 2000;
+const poll = {timer: null, busy: false, writes: 0, seq: 0};
+let liveMsg = '', liveTimer = null, seenN = 0, lobbySig = '';
+const mayEdit = pid => !!R && (R.host || pid === R.me);
+const nameOf = pid => (R.players.find(p => p.id === pid) || {name: '?'}).name;
+const inviteLink = code => new URL('?raum=' + code, new URL('./', location.href)).href;
+const joinNames = list => list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' und ' + list[list.length - 1];
+
+function startUp() {
+  const asked = (new URLSearchParams(location.search).get('raum') || '').trim().toUpperCase();
+  if (asked) history.replaceState(null, '', location.pathname + location.hash);
+  if (asked && !(db.room && db.room.code === asked)) {
+    if (db.room) { db.room = null; save(); }
+    joinDialog(asked);
+  } else if (db.room && db.room.snap) {
+    applyRoomState(db.room.snap, true);    // zuletzt bekannter Stand, bis die erste Antwort da ist
+    schedule(0);
+  } else {
+    if (db.room) { db.room = null; save(); }
+    if (!G()) playersDialog('new');
+  }
+}
+
+/* --- Zustand vom Server übernehmen --- */
+function applyRoomState(s, stale) {
+  const old = R;
+  const players = s.players.map(p => ({id: p.id, name: p.name, online: p.online}));
+  const sig = JSON.stringify([s.status, s.round, s.starter, s.players, s.scores, s.extra]);
+  R = {code: s.code, token: db.room.token, me: s.you, host: s.host, status: s.status, round: s.round, starter: s.starter,
+    settings: s.settings, players, rev: s.rev, last: s.last, conn: stale ? 'wait' : 'ok', game: null, sig};
+  if (s.status !== 'lobby') R.game = {id: 'r' + s.code.toLowerCase() + s.round, starter: s.starter,
+    players: players.map(p => ({id: p.id, name: p.name})), scores: s.scores, extra: s.extra};
+  if (!stale) { db.room.snap = s; save(); }
+  if (old && !stale && old.sig === sig) { roomEvents(old); liveStrip(); return; }   // nur Zähler und letzte Meldung neu
+  roomChanged(old);
+}
+
+function roomChanged(old) {
+  document.body.classList.toggle('room', true);
+  const was = old ? old.status : null;
+  if (!poll.writes) fresh = null;
+  if (old && old.round !== R.round && dlg.open && dlg.querySelector('.dlg.final')) closeDialog();
+  if ((old && old.round !== R.round) || (was === 'lobby' && R.status !== 'lobby')) {
+    if (dlg.open && dlg.querySelector('.dlg.lobby')) dlg.close();
+    undoStack = []; announcedEnd = null; fresh = null; liveMsg = '';
+    if (R.game) toast(R.players[R.starter % R.players.length].name + ' beginnt');
+  }
+  if (!old && R.status === 'done') announcedEnd = R.game.id;
+  render();
+  if (R.status === 'lobby') lobbyView(); else checkEnd();
+  roomEvents(old);
+  if (R.status === 'done' && was !== 'done') sync();    // Bestenliste neu laden: der Server hat das Ergebnis eingetragen
+}
+
+function presence(online) {
+  let changed = false;
+  R.players.forEach(p => { const o = !!online[p.id]; if (p.online !== o) { p.online = o; changed = true; } });
+  if (changed) { render(); lobbyView(); }
+  liveStrip();
+}
+
+/* --- Meldungen über die anderen --- */
+function roomEvents(old) {
+  const l = R.last;
+  if (!l) return;
+  if (!old) { seenN = l.n; return; }
+  if (l.n <= seenN) return;
+  seenN = l.n;
+  if (l.by === R.me || !CAT[l.cid]) return;
+  const cat = CAT[l.cid].name;
+  const what = l.value === null ? 'geleert' : l.value === 0 ? 'gestrichen' : l.value;
+  const text = l.by !== l.pid
+    ? `${nameOf(l.by)} hat bei ${l.pid === R.me ? 'dir' : nameOf(l.pid)} ${cat} geändert: ${what}`
+    : l.value === null || l.value === 0 ? `${nameOf(l.by)} hat ${cat} ${what}` : `${nameOf(l.by)} hat ${cat} eingetragen: ${l.value}`;
+  liveMsg = text;
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { liveMsg = ''; liveStrip(); }, 6000);
+  liveStrip();
+  if (compact.matches) toast(text);
+}
+function liveStrip() {
+  const el = $('#live');
+  if (!el) return;
+  el.hidden = !R;
+  if (!R) return;
+  el.classList.toggle('warn', R.conn !== 'ok');
+  el.textContent = R.conn === 'lost' ? 'Keine Verbindung, ich versuche es weiter'
+    : R.conn === 'wait' ? 'Verbinde …'
+    : liveMsg || (R.status === 'lobby' ? `Raum ${R.code}` : `Raum ${R.code} · ${R.players.filter(p => p.online).length} von ${R.players.length} online`);
+}
+
+/* --- Nachfragen und Schreiben --- */
+function schedule(ms) { clearTimeout(poll.timer); poll.timer = setTimeout(tick, ms); }
+function pollSoon() { if (!poll.busy) schedule(0); }
+async function tick() {
+  poll.timer = null;
+  if (!R || poll.busy || document.visibilityState !== 'visible') return;   // beim Zurückkehren startet pollSoon neu
+  if (poll.writes) return schedule(300);
+  await pollOnce();
+  if (R) schedule(R.status === 'done' ? 5000 : POLL_MS);
+}
+async function pollOnce() {
+  poll.busy = true;
+  const seq = poll.seq, r = R;
+  try {
+    const s = await api({action: 'room_state', code: r.code, token: r.token, rev: r.rev});
+    if (!R || R.code !== r.code || seq !== poll.seq || poll.writes) return;   // zwischendurch selbst geschrieben: nächste Runde
+    if (s.same) presence(s.online); else applyRoomState(s);
+    if (R.conn !== 'ok') { R.conn = 'ok'; liveStrip(); }
+  } catch (e) {
+    if (e.status === 403) roomGone('Dein Platz wurde von einem anderen Gerät übernommen.');
+    else if (e.status === 404) roomGone('Der Raum wurde geschlossen.');
+    else if (R) { R.conn = 'lost'; liveStrip(); }
+  } finally { poll.busy = false; }
+}
+window.addEventListener('online', () => { if (R) pollSoon(); });
+
+async function roomWrite(body) {
+  if (!R) return;
+  poll.writes++; poll.seq++;
+  try {
+    const s = await api({...body, code: R.code, token: R.token});
+    if (R && s.status) applyRoomState(s);
+  } catch (e) {
+    if (e.status === 403) roomGone('Dein Platz wurde von einem anderen Gerät übernommen.');
+    else if (e.status === 404) roomGone('Der Raum wurde geschlossen.');
+    else if (R) {
+      toast(e.state === 'offline' ? 'Keine Verbindung, das wurde nicht gespeichert' : (e.error || 'Das hat nicht geklappt'));
+      R.rev = 0; R.sig = '';     // beim nächsten Mal den echten Stand holen und neu zeichnen
+      setTimeout(pollSoon, 100);
+    }
+  } finally { poll.writes--; poll.seq++; }
+}
+
+function applyLocal(pid, cid, value) {
+  const g = G();
+  if (value === null) delete g.scores[pid][cid]; else g.scores[pid][cid] = value;
+  if (cid === 'kniffel' && value !== 50) g.extra[pid] = 0;
+}
+function roomSet(pid, cid, value) {
+  if (!mayEdit(pid)) return toast('Das ist die Spalte von ' + playerName(pid));
+  const g = G();
+  undoStack.push({pid, cid, prev: g.scores[pid][cid], prevExtra: g.extra[pid] || 0});
+  if (undoStack.length > 40) undoStack.shift();
+  fresh = value === null ? null : pid + ':' + cid;
+  applyLocal(pid, cid, value);
+  render(); checkEnd();
+  if (navigator.vibrate) navigator.vibrate(12);
+  return roomWrite({action: 'room_set', player: pid, cat: cid, value});
+}
+function roomExtra(pid, n) {
+  if (!mayEdit(pid)) return toast('Das ist die Spalte von ' + playerName(pid));
+  n = Math.max(0, Math.min(12, n));
+  const g = G();
+  undoStack.push({pid, extraOnly: true, prevExtra: g.extra[pid] || 0});
+  g.extra[pid] = n;
+  render();
+  return roomWrite({action: 'room_extra', player: pid, n});
+}
+async function roomUndo() {
+  const u = undoStack.pop();
+  if (!u || !R || !R.game) return;
+  if (u.extraOnly) {
+    G().extra[u.pid] = u.prevExtra; render();
+    await roomWrite({action: 'room_extra', player: u.pid, n: u.prevExtra});
+  } else {
+    const prev = u.prev === undefined ? null : u.prev;
+    fresh = null; applyLocal(u.pid, u.cid, prev); render();
+    await roomWrite({action: 'room_set', player: u.pid, cat: u.cid, value: prev});
+    if (R && u.cid === 'kniffel' && prev === 50 && u.prevExtra) {
+      G().extra[u.pid] = u.prevExtra; render();
+      await roomWrite({action: 'room_extra', player: u.pid, n: u.prevExtra});
+    }
+  }
+  if (R && R.game && !isOver()) announcedEnd = null;
+  toast('Zurückgenommen');
+}
+function roomAgain() { closeDialog(); return roomWrite({action: 'room_again'}); }
+
+/* --- Raum verlassen --- */
+function dropRoom() {
+  clearTimeout(poll.timer);
+  R = null; db.room = null; undoStack = []; fresh = null; liveMsg = ''; lobbySig = '';
+  announcedEnd = db.game && isOver() ? db.game.id : null;
+  save();
+  document.body.classList.remove('room');
+  if (dlg.open && dlg.querySelector('.dlg.sticky')) dlg.close();
+  render();
+}
+function roomGone(msg) { dropRoom(); toast(msg); }
+function leaveRoom() {
+  const r = R;
+  if (r && r.status === 'lobby') api({action: 'room_remove', code: r.code, token: r.token, player: r.me}).catch(() => {});
+  dropRoom();
+}
+
+/* --- Warteraum --- */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* kein HTTPS oder abgelehnt */ }
+  try {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;left:-9999px';
+    (dlg.open ? dlg : document.body).appendChild(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return ok;
+  } catch (e) { return false; }
+}
+async function shareLink(link) {
+  try {
+    if (navigator.share) await navigator.share({title: 'Würfelblock', text: `Würfle mit mir, Raum ${R.code}:`, url: link});
+    else toast(await copyText(link) ? 'Link kopiert' : 'Kopieren ging nicht');
+  } catch (e) { if (e.name !== 'AbortError') toast('Teilen ging nicht'); }
+}
+function lobbyView(force) {
+  if (!R || R.status !== 'lobby') return;
+  const open = dlg.open && dlg.querySelector('.dlg.lobby');
+  if (dlg.open && !open) return;
+  const sig = JSON.stringify([R.players.map(p => [p.id, p.name, p.online]), R.host]);
+  if (open && sig === lobbySig && !force) return;
+  lobbySig = sig;
+  const y = dlg.scrollTop, link = inviteLink(R.code), n = R.players.length;
+  const seats = R.players.map((p, i) => `<li><span class="n">${esc(p.name)}</span><small>${p.id === R.me ? (i === 0 ? 'du, Spielleiter' : 'du') : i === 0 ? 'Spielleiter' : ''}</small>
+    <span class="st${p.online ? ' on' : ''}">${p.online ? 'online' : 'offline'}</span>
+    ${R.host && p.id !== R.me ? `<button class="iconbtn" data-kick="${p.id}" aria-label="${esc(p.name)} entfernen">${icon('close')}</button>` : ''}</li>`).join('');
+  const invite = R.host
+    ? `<p class="lead">Alle scannen den Code oder öffnen den Link und tragen ihren Namen ein.</p>
+       <div class="invite"><div class="qr">${typeof QR !== 'undefined' ? QR.svg(link, 'QR-Code zum Beitreten') : ''}</div>
+       <div class="codebox"><small>Raumcode</small><b class="code">${R.code}</b>
+       <button class="btn line" data-copy>Link kopieren</button><button class="btn line" data-share>Teilen</button></div></div>`
+    : `<p class="lead">${esc(R.players[0].name)} startet das Spiel, sobald alle da sind. Raumcode: <b class="codeline">${R.code}</b></p>`;
+  openDialog('lobby', R.host ? 'Mitspieler einladen' : 'Du bist dabei', `${invite}
+    <h3 class="sub">Am Tisch (${n})</h3><ul class="seats">${seats}</ul>
+    ${n < MAX_PLAYERS ? '<p class="more">Weitere Mitspieler können noch beitreten</p>' : ''}
+    ${R.host ? `<button class="btn solid wide" data-start ${n < 2 ? 'disabled' : ''}>${n < 2 ? 'Warte auf Mitspieler' : `Spiel mit ${n} Spielern starten`}</button>
+      <p class="typed-note">Wer später kommt, kann bis zum ersten Eintrag noch einsteigen.</p>` : ''}
+    <button class="btn quiet wide" data-leave>${R.host ? 'Raum schließen' : 'Raum verlassen'}</button>`, async b => {
+      if (b.hasAttribute('data-copy')) toast(await copyText(link) ? 'Link kopiert' : 'Kopieren ging nicht');
+      else if (b.hasAttribute('data-share')) shareLink(link);
+      else if (b.hasAttribute('data-start')) roomWrite({action: 'room_start'});
+      else if (b.dataset.kick) roomWrite({action: 'room_remove', player: b.dataset.kick});
+      else if (b.hasAttribute('data-leave')) leaveRoom();
+    }, true);
+  dlg.scrollTop = y;
+}
+
+/* --- Neues Spiel: ein Gerät oder jeder am eigenen Handy --- */
+function newGameSheet() {
+  const online = /^https?:$/.test(location.protocol) && server.state !== 'nophp';
+  if (!online) return playersDialog('new');
+  let mode = 'local';
+  const draw = () => openDialog('newgame', 'Neues Spiel', `<div class="modes">
+      <button class="mode" data-m="local" aria-pressed="${mode === 'local'}"><span class="mico">${icon('phone')}</span>
+        <span class="mtxt"><b>Ein Gerät für alle</b><small>Das Handy geht rundherum. Läuft auch ohne Netz.</small></span><i class="radio"></i></button>
+      <button class="mode" data-m="room" aria-pressed="${mode === 'room'}"><span class="mico">${icon('phones')}</span>
+        <span class="mtxt"><b>Jeder am eigenen Handy</b><small>Du legst einen Raum an, die anderen kommen per Link oder QR-Code dazu. Braucht Netz.</small></span><i class="radio"></i></button>
+    </div>
+    <button class="btn solid wide" data-next>Weiter</button>
+    <button class="btn quiet wide" data-code>Ich habe einen Raumcode</button>`, b => {
+      if (b.dataset.m) { mode = b.dataset.m; const y = dlg.scrollTop; draw(); dlg.scrollTop = y; }
+      else if (b.hasAttribute('data-next')) { closeDialog(); mode === 'room' ? hostDialog() : playersDialog('new'); }
+      else if (b.hasAttribute('data-code')) codeEntryDialog();
+    });
+  draw();
+  dlg.querySelector('[aria-pressed="true"]').focus({preventScroll: true});
+}
+function codeDialog(then) {
+  const go = () => { db.code = dlg.querySelector('#code').value.trim(); save(); closeDialog(); then(); };
+  openDialog('players', 'Familien-Code', `<p class="lead">Dieser Webspace ist mit einem Code geschützt.</p>
+    <ul class="plist"><li><input id="code" type="password" placeholder="Familien-Code" aria-label="Familien-Code" autocomplete="current-password" enterkeyhint="done"></li></ul>
+    <button class="btn solid wide" data-code>Weiter</button>`, b => { if (b.hasAttribute('data-code')) go(); });
+  dlg.querySelector('#code').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+}
+function codeEntryDialog() {
+  const go = () => {
+    const code = dlg.querySelector('#rc').value.trim().toUpperCase();
+    if (code.length !== 4) return toast('Der Raumcode hat 4 Zeichen');
+    closeDialog(); joinDialog(code);
+  };
+  openDialog('players', 'Raumcode eingeben', `<ul class="plist"><li><input id="rc" class="codein" maxlength="4" placeholder="WX4K" aria-label="Raumcode" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"></li></ul>
+    <button class="btn solid wide" data-go>Weiter</button>`, b => { if (b.hasAttribute('data-go')) go(); });
+  const input = dlg.querySelector('#rc');
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  if (matchMedia('(pointer: fine)').matches) input.focus();
+}
+
+/* --- Raum anlegen und beitreten --- */
+async function enterRoom(body) {
+  try {
+    const s = await api(body);
+    db.room = {code: s.code, token: s.token, me: s.you};
+    if (body.name) db.names = [...new Set([body.name, ...db.names])].slice(0, 16);
+    closeDialog();
+    undoStack = []; fresh = null; announcedEnd = null; seenN = 0;
+    applyRoomState(s);
+    schedule(POLL_MS);
+  } catch (e) {
+    if (e.state === 'code') return codeDialog(() => enterRoom(body));
+    toast(e.state === 'offline' ? 'Keine Verbindung zum Server' : e.state === 'nophp' ? 'Der Server kennt keine Räume (api.php prüfen)' : (e.error || 'Das hat nicht geklappt'));
+  }
+}
+function hostDialog() {
+  const s = db.settings;
+  const rules = `Es gelten deine Regeln: Bonus je weiterem Fünferpasch ${s.bonusKniffel ? s.bonusKniffel : 'aus'}, Fünferpasch ${s.kniffelFull ? 'zählt' : 'zählt nicht'} als Full House.`;
+  const chips = db.names.slice(0, 6);
+  const create = () => {
+    const name = dlg.querySelector('#hn').value.trim();
+    if (!name) return toast('Bitte gib deinen Namen ein');
+    enterRoom({action: 'room_create', name, bonus: s.bonusKniffel, kfull: s.kniffelFull});
+  };
+  openDialog('players', 'Raum anlegen', `<p class="lead">Du bist Spielleiter. Die anderen kommen per Link oder QR-Code dazu.</p>
+    <ul class="plist"><li><input id="hn" value="${esc(db.names[0] || '')}" maxlength="14" placeholder="Dein Name" aria-label="Dein Name" autocomplete="off" enterkeyhint="go"></li></ul>
+    ${chips.length > 1 ? `<div class="chips">${chips.map(n => `<button data-chip="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+    <p class="typed-note">${rules}</p>
+    <button class="btn solid wide" data-create>Raum anlegen</button>`, b => {
+      if (b.dataset.chip !== undefined) dlg.querySelector('#hn').value = b.dataset.chip;
+      else if (b.hasAttribute('data-create')) create();
+    });
+  const input = dlg.querySelector('#hn');
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); create(); } });
+  if (matchMedia('(pointer: fine)').matches) input.select();
+}
+async function joinDialog(code) {
+  code = String(code).trim().toUpperCase();
+  let info;
+  try { info = await api({action: 'room_peek', code}); }
+  catch (e) {
+    if (e.state === 'code') return codeDialog(() => joinDialog(code));
+    toast(e.status === 404 ? 'Diesen Raum gibt es nicht (mehr)' : e.state === 'offline' ? 'Ohne Netz geht der Beitritt nicht' : (e.error || 'Beitritt ging nicht'));
+    if (!G()) playersDialog('new');
+    return;
+  }
+  const here = info.players.filter(p => p.online).map(p => esc(p.name)), away = info.players.filter(p => !p.online).map(p => esc(p.name));
+  const who = [here.length ? `${joinNames(here)} ${here.length > 1 ? 'sind' : 'ist'} schon da.` : '',
+    away.length ? `${joinNames(away)} ${away.length > 1 ? 'sind' : 'ist'} gerade nicht verbunden.` : ''].filter(Boolean).join(' ');
+  const claimable = info.players.filter(p => p.claimable);
+  const join = () => {
+    const name = dlg.querySelector('#jn').value.trim();
+    if (!name) return toast('Bitte gib deinen Namen ein');
+    enterRoom({action: 'room_join', code, name});
+  };
+  openDialog('join', `${esc(info.host)} lädt dich zum Würfeln ein`, `<p class="lead">Raum ${esc(info.code)}. ${who}</p>
+    ${info.canJoin ? `<label class="field"><span>Dein Name</span><input id="jn" value="${esc(db.names[0] || '')}" maxlength="14" autocomplete="off" enterkeyhint="go"></label>
+      <button class="btn solid wide" data-join>Mitspielen</button>`
+      : `<p class="lead">${info.status === 'done' ? 'Dieses Spiel ist schon zu Ende.' : 'Das Spiel läuft schon, und alle Plätze haben einen Eintrag.'}</p>`}
+    ${claimable.length ? `<hr><p class="lead">Du warst schon dabei und hast die Seite neu geöffnet? Tippe auf deinen Namen.</p>
+      <div class="chips">${claimable.map(p => `<button data-claim="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    <p class="note">Du trägst nur in deiner eigenen Spalte ein. Die Punkte der anderen siehst du sofort.</p>`, b => {
+      if (b.hasAttribute('data-join')) join();
+      else if (b.dataset.claim) enterRoom({action: 'room_join', code, claim: b.dataset.claim});
+    });
+  const input = dlg.querySelector('#jn');
+  if (input) {
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); join(); } });
+    if (matchMedia('(pointer: fine)').matches) input.select();
+  }
 }
 
 /* ---------- Drumherum ---------- */
@@ -674,13 +1059,13 @@ async function wake() {
     } else if (lock) await lock.release();
   } catch (e) { /* z. B. Energiesparmodus */ }
 }
-document.addEventListener('visibilitychange', wake);
+document.addEventListener('visibilitychange', () => { wake(); if (R && document.visibilityState === 'visible') pollSoon(); });
 document.addEventListener('pointerdown', wake, {once:true});
 
 const actions = {
-  cell: b => cellDialog(b.dataset.p, b.dataset.c),
+  cell: b => R && !mayEdit(b.dataset.p) ? toast('Das ist die Spalte von ' + playerName(b.dataset.p)) : cellDialog(b.dataset.p, b.dataset.c),
   extra: b => extraDialog(b.dataset.p),
-  players: () => playersDialog('edit'),
+  players: () => R || playersDialog('edit'),
   menu: menuDialog, undo, dice: diceDialog, rank: () => isOver() ? finalDialog() : rankDialog(),
   again: rematch, stats: () => statsDialog(), new: startNew,
 };
@@ -735,7 +1120,7 @@ applyTheme();
 fresh = null;
 render();
 if (G() && isOver()) announcedEnd = G().id;
-if (!G()) playersDialog('new');
+startUp();
 wake();
 sync();
 

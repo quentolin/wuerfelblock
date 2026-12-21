@@ -1,7 +1,7 @@
 // Offline-Betrieb: Online kommt immer die aktuelle Datei vom Server,
 // ohne Netz (oder nach 3 Sekunden ohne Antwort) die zuletzt gespeicherte.
 const CACHE = 'wuerfelblock';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'qr.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'fonts/barlow-semi-condensed-latin-500-normal.woff2',
   'fonts/barlow-semi-condensed-latin-700-normal.woff2',
