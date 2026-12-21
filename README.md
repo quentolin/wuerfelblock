@@ -10,6 +10,7 @@ Digitaler Punkteblock für das Würfelspiel mit fünf Würfeln, für Handy, Tabl
 - Werte antippen oder den Wurf eingeben und das passende Feld wählen
 - Rückgängig, Revanche, heller und dunkler Modus, Tastaturbedienung
 - Gemeinsame Bestenliste in SQLite, offline gespielte Spiele werden nachgetragen
+- Optional: Mehrspieler, bei dem jeder am eigenen Handy seine Spalte ausfüllt (siehe unten)
 - Als Web-App installierbar (über https) und offline nutzbar
 - Keine Anfragen an fremde Server
 
@@ -31,6 +32,25 @@ Die Datenbank wird im Ordner `data/` unter einem zufälligen Namen angelegt und 
 nach der Einrichtung einmal die Datei direkt im Browser aufrufen: Sie darf nicht
 heruntergeladen werden.
 
+## Mehrspieler (optional)
+
+Unter "Neues Spiel" gibt es zwei Möglichkeiten. "Ein Gerät für alle" ist der Block wie bisher, auch
+ohne Netz. "Jeder am eigenen Handy" legt einen Raum auf dem Server an:
+
+- Der Spielleiter bekommt einen vierstelligen Raumcode, einen Link und einen QR-Code.
+  Die anderen öffnen den Link (oder tippen den Code unter "Ich habe einen Raumcode") und tragen ihren Namen ein.
+- Jeder trägt nur in seiner eigenen Spalte ein. Der Spielleiter darf auch fremde Felder korrigieren.
+- Die Geräte fragen alle zwei Sekunden den Server, es sind keine WebSockets nötig.
+  Die Regeln (Bonus je weiterem Fünferpasch, Fünferpasch als Full House) legt der Spielleiter beim Anlegen fest.
+- Wer später kommt, kann bis zum ersten Eintrag noch einsteigen. Wer die Seite neu lädt, bleibt im Raum.
+  Hat jemand sein Gerät gewechselt, tippt er im Beitrittsdialog auf seinen Namen (möglich, wenn der Platz seit 20 Sekunden still ist).
+- Sind alle Felder voll, trägt der Server das Ergebnis selbst in die Bestenliste ein. Der Spielleiter startet die Revanche.
+- Der Modus braucht Netz. Ein Eintrag ohne Verbindung wird nicht gespeichert, die App meldet das.
+- Räume ohne Aktivität werden nach zwei Tagen gelöscht, es gibt höchstens 300 gleichzeitig.
+
+Der Raumcode ist das einzige Geheimnis eines Raums. Wer öffentlich hostet, sollte deshalb einen Familien-Code
+in `config.php` setzen, sonst kann jeder, der die Adresse kennt, Räume anlegen.
+
 ## Aufbau
 
 Alles, was auf den Webspace gehört, liegt in `public/`.
@@ -41,6 +61,8 @@ Alles, was auf den Webspace gehört, liegt in `public/`.
 | `style.css` | Aussehen |
 | `app.js` | Spielregeln und Bedienung |
 | `api.php` | Bestenliste in SQLite |
+| `rooms.php` | Mehrspieler-Räume, wird von `api.php` geladen |
+| `qr.js` | QR-Code für den Einladungslink, ohne Fremdbibliothek |
 | `config.example.php` | Vorlage für den Familien-Code |
 | `sw.js` | Offline-Betrieb |
 | `manifest.webmanifest` | Name und Icons der installierten App |

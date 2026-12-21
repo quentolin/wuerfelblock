@@ -1,6 +1,8 @@
 <?php
-// Bestenliste des Würfelblocks in SQLite.
+// Bestenliste und Mehrspieler-Räume des Würfelblocks in SQLite.
 declare(strict_types=1);
+
+define('WB_API', true);
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -133,6 +135,11 @@ try {
         }
         database()->exec('DELETE FROM games');
         out(['ok' => true]);
+    }
+
+    if (strpos((string)$action, 'room_') === 0) {
+        require __DIR__ . '/rooms.php';
+        handleRoom((string)$action, $body);
     }
 
     fail('Unbekannte Aktion.', 400);
