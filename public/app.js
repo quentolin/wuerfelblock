@@ -667,9 +667,9 @@ function menuDialog() {
     <button data-go="stats">Bestenliste</button>
     ${document.documentElement.requestFullscreen ? '<button data-go="full">Vollbild an/aus</button>' : ''}
     <div class="set">Aussehen ${seg('theme', [['auto','Auto'],['light','Hell'],['dark','Dunkel']])}</div>
-    ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>
-    <div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>`}
+    ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>`}
     ${cfg().bonusKniffel ? `<p class="rulenote">Weiterer Fünferpasch: +${cfg().bonusKniffel} Bonus, und den Wurf zusätzlich in ein passendes Feld eintragen (oben bei der Augenzahl, sonst Dreierpasch, Viererpasch oder Chance). Ist nichts frei, ein Feld streichen.</p>` : ''}
+    ${R ? '' : `<div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>`}
     ${'wakeLock' in navigator ? `<div class="set">Bildschirm anlassen ${onoff('wake')}</div>` : ''}
   </div>`, b => {
     if (b.dataset.set) {

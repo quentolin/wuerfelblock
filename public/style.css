@@ -91,8 +91,9 @@ thead th:first-child{left:0;z-index:4;border-right:2px solid var(--print)}
 .lbl{display:flex;align-items:center;gap:7px;padding:0 5px}
 .lbl .ico{width:22px;height:22px;flex:none;display:grid;place-items:center;font-size:14px;font-weight:700;line-height:1}
 .lbl .ico svg{width:20px;height:20px}
-.lbl .two{min-width:0;overflow-wrap:anywhere}
-@media (max-width:599px){.lbl.wrap .two{font-size:13px;line-height:1.05;white-space:normal}}
+.lbl .two{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.05}
+.lbl.wrap .hint{flex:none}
+@media (max-width:599px){.lbl.wrap .two{font-size:13px}}
 .lbl .hint{margin-left:auto;font-size:13px;color:var(--dim);display:none}
 .corner{font:700 14px/1.15 var(--print-font);color:var(--print);text-align:left;padding:0 8px}
 .name{
@@ -226,7 +227,7 @@ dialog::backdrop{background:#06151799}
 .subhead.step{color:inherit}
 .bonusdone{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;padding:4px 14px;border:1.5px solid var(--pen);border-radius:10px;color:var(--pen);font-weight:700}
 .bonusdone button{font-weight:400;font-size:14px;color:var(--dim);text-decoration:underline}
-.rulenote{margin:0;padding:10px 10px 4px;border-top:1px solid var(--rule);color:var(--dim);font-size:14px;line-height:1.4}
+.rulenote{margin:0;padding:0 10px 10px;color:var(--dim);font-size:14px;line-height:1.4}
 .who{display:flex;gap:6px;overflow:auto;margin-bottom:10px;padding-bottom:2px}
 .who button{font:700 18px/1.3 var(--pen-font);color:var(--pen);padding:8px 14px;border:1.5px solid var(--rule);border-radius:99px;white-space:nowrap}
 .who button[aria-pressed="true"]{background:var(--turn);border-color:var(--pen)}
