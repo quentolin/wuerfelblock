@@ -997,7 +997,10 @@ async function enterRoom(body) {
 }
 function hostDialog() {
   const s = db.settings;
-  const rules = `Es gelten deine Regeln: Bonus für weitere Fünferpasche ${s.bonusKniffel ? s.bonusKniffel : 'aus'}, Fünferpasch ${s.kniffelFull ? 'zählt' : 'zählt nicht'} als Full House.`;
+  const rule = (label, key, opts) => `<div class="set">${label} <span class="seg">${opts.map(([v, l]) => `<button data-rule="${key}" data-val='${JSON.stringify(v)}' aria-pressed="${s[key] === v}">${l}</button>`).join('')}</span></div>`;
+  const rules = `<div class="roomrules">${rule('Bonus für weitere Fünferpasche', 'bonusKniffel', [[0, 'Aus'], [50, '50'], [100, '100']])}
+    ${rule('Fünferpasch zählt als Full House', 'kniffelFull', [[false, 'Aus'], [true, 'An']])}</div>
+    <p class="typed-note">Die Regeln gelten für alle im Raum und lassen sich später nicht mehr ändern.</p>`;
   const chips = db.names.slice(0, 6);
   const create = () => {
     const name = dlg.querySelector('#hn').value.trim();
@@ -1007,9 +1010,14 @@ function hostDialog() {
   openDialog('players', 'Raum anlegen', `<p class="lead">Du bist Spielleiter. Die anderen kommen per Link oder QR-Code dazu.</p>
     <ul class="plist"><li><input id="hn" value="${esc(db.names[0] || '')}" maxlength="14" placeholder="Dein Name" aria-label="Dein Name" autocomplete="off" enterkeyhint="go"></li></ul>
     ${chips.length > 1 ? `<div class="chips">${chips.map(n => `<button data-chip="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
-    <p class="typed-note">${rules}</p>
+    ${rules}
     <button class="btn solid wide" data-create>Raum anlegen</button>`, b => {
-      if (b.dataset.chip !== undefined) dlg.querySelector('#hn').value = b.dataset.chip;
+      if (b.dataset.rule) {
+        s[b.dataset.rule] = JSON.parse(b.dataset.val);
+        syncHistory(); save(); render();
+        b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+      }
+      else if (b.dataset.chip !== undefined) dlg.querySelector('#hn').value = b.dataset.chip;
       else if (b.hasAttribute('data-create')) create();
     });
   const input = dlg.querySelector('#hn');

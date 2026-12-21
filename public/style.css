@@ -249,6 +249,8 @@ dialog::backdrop{background:#06151799}
 .seg{display:flex;border:1.5px solid var(--rule);border-radius:9px;overflow:hidden;flex:none}
 .seg button{padding:7px 11px;font-size:15px}
 .seg button[aria-pressed="true"]{background:var(--print);color:var(--paper);font-weight:700}
+.roomrules{margin-top:12px}
+.roomrules .set{padding-left:0;padding-right:0}
 .stats{width:100%;table-layout:auto;font-variant-numeric:tabular-nums}
 .stats th,.stats td{position:static;height:40px;padding:0 6px;text-align:right;border-right:0;background:transparent}
 .stats th:first-child,.stats td:first-child{text-align:left}
