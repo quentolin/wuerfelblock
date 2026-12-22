@@ -1,0 +1,34 @@
+Verantwortlich für diese Seite
+
+[[Vorname Nachname, Anschrift, E-Mail]]
+
+
+Welche Daten gespeichert werden
+
+Bestenliste: die eingegebenen Namen, Punktzahl, Anzahl der Fünferpasche und Zeitpunkt jedes beendeten Spiels. Du kannst statt deines Namens einen Spitznamen eintragen. Die Einträge bleiben gespeichert, bis sie gelöscht werden.
+
+Mehrspieler-Räume: Namen, Einträge auf dem Block, der Zeitpunkt der letzten Anfrage und ein Zufallsschlüssel je Mitspieler. Räume ohne Aktivität werden nach zwei Tagen beim nächsten Aufruf der Seite gelöscht. Das Ergebnis eines beendeten Spiels steht danach in der Bestenliste.
+
+Schutz vor Missbrauch: ein aus der IP-Adresse berechneter Kennwert (Hash, nicht die Adresse selbst) mit einem Zähler, wenn jemand einen falschen Code eingibt, einen Raum anlegt oder ein Spiel einträgt oder löscht. Er wird höchstens 24 Stunden verwendet und danach bei der nächsten Zählung gelöscht.
+
+Auf deinem Gerät: der aktuelle Block, zuletzt benutzte Namen, Einstellungen, eine Kopie der Bestenliste und, falls eingegeben, der Familien-Code. Außerdem legt der Browser die Dateien der App ab, damit sie ohne Netz läuft. Das ist für die Funktion der App nötig (§ 25 Abs. 2 Nr. 2 TDDDG). Du kannst es jederzeit löschen, indem du in deinem Browser die Websitedaten entfernst.
+
+Beim Aufruf der Seite verarbeitet der Webhoster technische Daten wie IP-Adresse, Zeitpunkt und aufgerufene Datei in Protokollen.
+Webhoster: [[Name und Anschrift des Hosters]]
+Speicherdauer der Protokolle: [[Angabe des Hosters, z. B. 7 Tage]]
+
+
+Zweck und Rechtsgrundlage
+
+Die Daten dienen nur dem gemeinsamen Spiel, der Bestenliste und dem sicheren Betrieb der Seite. Rechtsgrundlage ist das berechtigte Interesse daran (Art. 6 Abs. 1 Buchst. f DSGVO). Es gibt keine Werbung, keine Auswertung des Nutzungsverhaltens und keine Einbindung fremder Server durch die App.
+
+
+Wer die Daten sieht
+
+[[Entweder: Die Bestenliste sehen alle, die den Familien-Code kennen. Oder: Die Bestenliste ist für alle sichtbar, die diese Adresse kennen.]]
+Die Daten eines Raums sehen alle, die den Raumcode kennen.
+
+
+Deine Rechte
+
+Du kannst Auskunft über deine Daten, ihre Berichtigung, Löschung oder die Einschränkung der Verarbeitung verlangen und der Verarbeitung widersprechen. Eine Nachricht an die oben genannte Adresse genügt. Du kannst dich außerdem bei einer Datenschutz-Aufsichtsbehörde beschweren.

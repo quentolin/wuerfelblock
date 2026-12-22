@@ -10,19 +10,19 @@ const LOWER = [
   {id:'full',  name:'Full House',    ico:'25', type:'fixed', pts:25, hint:'25'},
   {id:'small', name:'Kleine Straße', ico:'30', type:'fixed', pts:30, hint:'30'},
   {id:'large', name:'Große Straße',  ico:'40', type:'fixed', pts:40, hint:'40'},
-  {id:'kniffel',name:'Fünferpasch',  ico:'50', type:'fixed', pts:50, hint:'50'},
+  {id:'kind5',name:'Fünferpasch',  ico:'50', type:'fixed', pts:50, hint:'50'},
   {id:'chance',name:'Chance',        ico:'Σ',  type:'sum',   hint:'alle Augen'},
 ];
 const CATS = [...UPPER, ...LOWER];
 const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
 const BONUS_AT = 63, BONUS = 35, MAX_PLAYERS = 8;
 
-function totals(g, pid, bonusKniffel) {
+function totals(g, pid, kind5Bonus) {
   const s = g.scores[pid] || {};
   const add = list => list.reduce((a, c) => a + (s[c.id] || 0), 0);
   const upper = add(UPPER), lower = add(LOWER);
   const bonus = upper >= BONUS_AT ? BONUS : 0;
-  const extra = (g.extra[pid] || 0) * bonusKniffel;
+  const extra = (g.extra[pid] || 0) * kind5Bonus;
   const upperDone = UPPER.every(c => s[c.id] !== undefined);
   const par = UPPER.reduce((a, c) => a + (s[c.id] === undefined ? 0 : s[c.id] - 3 * c.face), 0);
   const reachable = upper + UPPER.reduce((a, c) => a + (s[c.id] === undefined ? 5 * c.face : 0), 0) >= BONUS_AT;
@@ -30,7 +30,7 @@ function totals(g, pid, bonusKniffel) {
 }
 
 /* Punkte, die ein Wurf in einem Feld bringt */
-function scoreRoll(dice, cat, kniffelAsFull) {
+function scoreRoll(dice, cat, kind5AsFull) {
   const count = [0,0,0,0,0,0,0];
   dice.forEach(d => count[d]++);
   const sum = dice.reduce((a, b) => a + b, 0);
@@ -39,23 +39,39 @@ function scoreRoll(dice, cat, kniffelAsFull) {
   switch (cat.id) {
     case 'kind3': return most >= 3 ? sum : 0;
     case 'kind4': return most >= 4 ? sum : 0;
-    case 'full': return (count.includes(3) && count.includes(2)) || (kniffelAsFull && most === 5) ? 25 : 0;
+    case 'full': return (count.includes(3) && count.includes(2)) || (kind5AsFull && most === 5) ? 25 : 0;
     case 'small': return run(4) ? 30 : 0;
     case 'large': return run(5) ? 40 : 0;
-    case 'kniffel': return most === 5 ? 50 : 0;
+    case 'kind5': return most === 5 ? 50 : 0;
     case 'chance': return sum;
     default: return count[cat.face] * cat.face;
   }
 }
 
 /* ---------- Speicher ---------- */
-const KEY = 'kniffelblock.v1';
+const KEY = 'wuerfelblock.v2';
 // history ist der lokale Zwischenstand der Server-Bestenliste, queue wartet noch auf die Übertragung
-const defaults = () => ({game:null, settings:{theme:'auto', bonusKniffel:0, kniffelFull:false, wake:true}, history:[], names:[], queue:null, sent:null, code:'', room:null});
+const defaults = () => ({game:null, settings:{theme:'auto', kind5Bonus:0, kind5Full:false, wake:true}, history:[], names:[], queue:null, sent:null, code:'', room:null, legal:{}});
+const RULES = ['kind5Bonus', 'kind5Full'];
+const pickRules = from => Object.fromEntries(RULES.map(k => [k, from[k]]));
+function parseDb(json) {
+  const base = defaults(), saved = JSON.parse(json);
+  if (!saved || typeof saved !== 'object') return base;
+  const d = {...base, ...saved, settings:{...base.settings, ...saved.settings}};
+  if (d.game && !d.game.rules) d.game.rules = pickRules(d.settings);   // Spiele von vor Dezember 2026
+  return d;
+}
+/* Bis Dezember 2026 hießen Speicherplatz und Fünferpasch-Felder anders: einmalig übernehmen.
+   Kann weg, sobald alle Geräte die App einmal neu geöffnet haben. */
+function readOld() {
+  const old = localStorage.getItem('kniffelblock.v1');
+  return old && old.replace(/(\\?")kniffel(\\?":)/g, '$1kind5$2').replace(/"bonusKniffel":/g, '"kind5Bonus":').replace(/"kniffelFull":/g, '"kind5Full":');
+}
 let db = defaults();
 try {
-  const saved = JSON.parse(localStorage.getItem(KEY));
-  if (saved && typeof saved === 'object') db = {...db, ...saved, settings:{...db.settings, ...saved.settings}};
+  const json = localStorage.getItem(KEY), old = json ? null : readOld();
+  db = parseDb(json || old);
+  if (old) { localStorage.setItem(KEY, JSON.stringify(db)); localStorage.removeItem('kniffelblock.v1'); }
 } catch (e) { /* privater Modus: läuft ohne Speichern weiter */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
 
@@ -70,7 +86,7 @@ let server = {state:'unknown', error:'', canWipe:false};
 let syncing = null, syncAgain = false;
 
 async function api(body) {
-  const headers = db.code ? {'X-Code': encodeURIComponent(db.code)} : {};
+  const code = db.code, headers = code ? {'X-Code': encodeURIComponent(code)} : {};
   if (body) headers['Content-Type'] = 'application/json';
   let res, data;
   try {
@@ -79,6 +95,8 @@ async function api(body) {
   } catch (e) { throw {state:'offline'}; }
   try { data = await res.json(); } catch (e) { throw {state:'nophp'}; }
   if (res.ok && data.ok) return data;
+  // Falschen Code vergessen, sonst zählt jede weitere Anfrage auf dem Server als Fehlversuch
+  if (res.status === 401 && code && db.code === code) { db.code = ''; save(); }
   throw {state: res.status === 401 ? 'code' : 'error', status: res.status, error: data.error || 'Fehler ' + res.status};
 }
 
@@ -96,8 +114,14 @@ function sync() {
       for (const [id, op] of Object.entries(db.queue)) {
         const sent = JSON.stringify(op);
         try { await api(op); }
-        catch (e) { if (e.status !== 400) throw e; }   // kaputten Eintrag verwerfen, sonst blockiert er alles
-        if (JSON.stringify(db.queue[id]) === sent) delete db.queue[id];
+        catch (e) {
+          if (e.status !== 400) throw e;
+          // Abgelehnt: erst nach mehreren Versuchen verwerfen, denn kurz nach einem Update kann noch die alte api.php antworten.
+          // Bis dahin überspringen, damit der Eintrag die anderen nicht blockiert.
+          op.tries = (op.tries || 0) + 1;
+          if (op.tries < 5) { save(); continue; }
+        }
+        if (db.queue[id] === op || JSON.stringify(db.queue[id]) === sent) delete db.queue[id];
         save();
       }
       const data = await api();
@@ -142,9 +166,10 @@ let undoStack = [];
 let fresh = null;              // zuletzt geschriebenes Feld (für die Schreib-Animation)
 let announcedEnd = null;
 let R = null;                  // Raum, in dem dieses Gerät gerade spielt (siehe Mehrspieler)
-const cfg = () => R ? R.settings : db.settings;
+// Regeln: im Raum vom Spielleiter, sonst die des laufenden Spiels. db.settings gilt für das nächste neue Spiel.
+const cfg = () => R ? R.settings : db.game ? db.game.rules : db.settings;
 const G = () => R ? R.game : db.game;
-const T = pid => totals(G(), pid, cfg().bonusKniffel);
+const T = pid => totals(G(), pid, cfg().kind5Bonus);
 const filled = pid => Object.keys(G().scores[pid] || {}).length;
 const isOver = () => !!G() && G().players.every(p => filled(p.id) === CATS.length);
 const playerName = pid => G().players.find(p => p.id === pid).name;
@@ -177,7 +202,8 @@ function mutate(fn) {
 function undo() {
   if (R) return roomUndo();
   if (!undoStack.length) return;
-  db.game = JSON.parse(undoStack.pop());
+  const rules = db.game.rules;      // Regeländerungen aus dem Menü nimmt "Zurück" nicht mit zurück
+  db.game = {...JSON.parse(undoStack.pop()), rules};
   fresh = null;
   if (!isOver()) announcedEnd = null;
   syncHistory(); save(); render(); toast('Zurückgenommen');
@@ -188,7 +214,7 @@ function setScore(pid, cid, value) {
   mutate(g => {
     if (value === null) delete g.scores[pid][cid];
     else g.scores[pid][cid] = value;
-    if (cid === 'kniffel' && value !== 50) g.extra[pid] = 0;
+    if (cid === 'kind5' && value !== 50) g.extra[pid] = 0;
   });
   if (navigator.vibrate) navigator.vibrate(12);
 }
@@ -205,7 +231,7 @@ function syncHistory() {
   }
   const entry = {id, date: sent ? sent.date : known ? known.date : Date.now(),
     players: G().players.map(p => ({name: p.name, total: T(p.id).total,
-      kniffel: (G().scores[p.id].kniffel === 50 ? 1 : 0) + (G().extra[p.id] || 0)}))};
+      kind5: (G().scores[p.id].kind5 === 50 ? 1 : 0) + (G().extra[p.id] || 0)}))};
   const json = JSON.stringify(entry);
   if (sent && sent.json === json) return;   // unverändert: nicht erneut schicken
   db.sent = {id, date: entry.date, json};
@@ -224,7 +250,7 @@ function setExtra(pid, n) {
   mutate(g => g.extra[pid] = Math.max(0, n));
 }
 function newGame(players, starter) {
-  db.game = {id: uid(), starter, players, extra:{}, scores: Object.fromEntries(players.map(p => [p.id, {}]))};
+  db.game = {id: uid(), starter, players, rules: pickRules(db.settings), extra:{}, scores: Object.fromEntries(players.map(p => [p.id, {}]))};
   undoStack = []; fresh = null; announcedEnd = null;
   db.names = [...new Set([...players.map(p => p.name), ...db.names])].slice(0, 16);
   save(); render();
@@ -276,8 +302,8 @@ function render() {
       return `<div class="calc need" title="Es fehlen ${BONUS_AT - t.upper} Punkte">noch ${BONUS_AT - t.upper}${d ? `<i class="${t.par < 0 ? 'behind' : ''}">${d}</i>` : ''}</div>`;
     }), 'sum split');
   let lower = LOWER.map(c => catRow(c, c.ico)).join('');
-  if (cfg().bonusKniffel) {
-    lower += row(lab('+', '<span class="two">Weitere Fünferpasche</span>', 'je +' + cfg().bonusKniffel, ' wrap'), g.players.map(p =>
+  if (cfg().kind5Bonus) {
+    lower += row(lab('+', '<span class="two">Weitere Fünferpasche</span>', 'je +' + cfg().kind5Bonus, ' wrap'), g.players.map(p =>
       `<td class="${cls(p)}"><button class="cell" data-act="extra" data-p="${p.id}" aria-label="${esc(p.name)}, weitere Fünferpasche, Bonuspunkte">${tot[p.id].extra || ''}</button></td>`).join(''));
   }
   const lowerSum = row(lab('', 'Summe unten'), sums(t => num(t.lower + t.extra)), 'sum');
@@ -328,7 +354,7 @@ function sizeRows() {
   const stage = $('.stage');
   const style = getComputedStyle(stage);
   const h = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - 6;
-  const extra = cfg().bonusKniffel ? 1 : 0;
+  const extra = cfg().kind5Bonus ? 1 : 0;
   let r;
   if ($('.sheet').classList.contains('split')) r = Math.max(26, Math.floor(h / 11.2));
   else {
@@ -412,7 +438,7 @@ function cellDialog(pid, cid) {
 }
 
 function extraDialog(pid) {
-  const has = G().scores[pid].kniffel === 50, n = G().extra[pid] || 0, b = cfg().bonusKniffel;
+  const has = G().scores[pid].kind5 === 50, n = G().extra[pid] || 0, b = cfg().kind5Bonus;
   openDialog('entry', `<span>${esc(playerName(pid))}</span>Weitere Fünferpasche`,
     has ? `<p>Bisher ${n === 1 ? 'ein weiterer' : n + ' weitere'}, das sind ${n * b} Bonuspunkte.</p>
            <p class="subhead">Wer nach dem ersten Fünferpasch noch einen würfelt, bekommt +${b} Punkte. Den Wurf trägt er zusätzlich in ein passendes Feld ein: oben bei der Augenzahl, sonst unten bei Dreierpasch, Viererpasch oder Chance. Ist nichts davon frei, streicht er ein Feld seiner Wahl.</p>
@@ -431,13 +457,13 @@ function diceDialog() {
     const open = CATS.filter(c => G().scores[pid][c.id] === undefined);
     let list = '<p class="subhead">Tippe alle fünf Würfel an, dann siehst du, was sie in jedem freien Feld bringen.</p>';
     if (dice.length === 5) {
-      const scored = open.map(c => ({c, v: scoreRoll(dice, c, cfg().kniffelFull)}));
+      const scored = open.map(c => ({c, v: scoreRoll(dice, c, cfg().kind5Full)}));
       const btn = ({c, v}) => `<button class="choice${v ? '' : ' zero'}" data-c="${c.id}" data-v="${v}">${c.name}<b>${v || '—'}</b></button>`;
       const good = scored.filter(x => x.v).sort((a, b) => b.v - a.v), zero = scored.filter(x => !x.v);
       list = '';
-      const further = cfg().bonusKniffel && new Set(dice).size === 1 && G().scores[pid].kniffel === 50;
+      const further = cfg().kind5Bonus && new Set(dice).size === 1 && G().scores[pid].kind5 === 50;
       if (further) {
-        const bonus = cfg().bonusKniffel, face = dice[0], match = good.filter(x => x.c.face).concat(good.filter(x => !x.c.face));
+        const bonus = cfg().kind5Bonus, face = dice[0], match = good.filter(x => x.c.face).concat(good.filter(x => !x.c.face));
         list += `<p class="subhead step"><b>Weiterer Fünferpasch.</b> Zwei Schritte:</p>`
           + (bonusDone
             ? `<div class="bonusdone"><span>✓ Bonus +${bonus} notiert</span><button data-unbonus>zurücknehmen</button></div>`
@@ -464,9 +490,9 @@ function diceDialog() {
         else if (b.hasAttribute('data-bonus')) { setExtra(pid, (G().extra[pid] || 0) + 1); bonusDone = true; }
         else if (b.hasAttribute('data-unbonus')) { setExtra(pid, Math.max(0, (G().extra[pid] || 0) - 1)); bonusDone = false; }
         else if (b.dataset.c) {
-          const owed = cfg().bonusKniffel && !bonusDone && dice.length === 5 && new Set(dice).size === 1 && G().scores[pid].kniffel === 50;
+          const owed = cfg().kind5Bonus && !bonusDone && dice.length === 5 && new Set(dice).size === 1 && G().scores[pid].kind5 === 50;
           closeDialog();
-          if (owed) { setExtra(pid, (G().extra[pid] || 0) + 1); toast('Bonus +' + cfg().bonusKniffel + ' und Eintrag notiert'); }
+          if (owed) { setExtra(pid, (G().extra[pid] || 0) + 1); toast('Bonus +' + cfg().kind5Bonus + ' und Eintrag notiert'); }
           return setScore(pid, b.dataset.c, Number(b.dataset.v));
         }
         else return;
@@ -599,8 +625,8 @@ function statsDialog(synced) {
   db.history.forEach(h => {
     const top = Math.max(...h.players.map(p => p.total));
     h.players.forEach(p => {
-      const s = by.get(p.name) || {games:0, wins:0, best:0, sum:0, kniffel:0};
-      s.games++; s.sum += p.total; s.kniffel += p.kniffel; s.best = Math.max(s.best, p.total);
+      const s = by.get(p.name) || {games:0, wins:0, best:0, sum:0, kind5:0};
+      s.games++; s.sum += p.total; s.kind5 += p.kind5; s.best = Math.max(s.best, p.total);
       if (h.players.length > 1 && p.total === top) s.wins++;
       by.set(p.name, s);
     });
@@ -619,7 +645,7 @@ function statsDialog(synced) {
   }[server.state];
   const table = rows.length
     ? `<table class="stats"><thead><tr><th>Name</th><th>Rekord</th><th>Schnitt</th><th>Siege</th><th>Spiele</th><th>5er</th></tr></thead><tbody>${rows.map(([n, s]) =>
-        `<tr><td>${esc(n)}</td><td>${s.best}</td><td>${Math.round(s.sum / s.games)}</td><td>${s.wins}</td><td>${s.games}</td><td>${s.kniffel}</td></tr>`).join('')}</tbody></table>`
+        `<tr><td>${esc(n)}</td><td>${s.best}</td><td>${Math.round(s.sum / s.games)}</td><td>${s.wins}</td><td>${s.games}</td><td>${s.kind5}</td></tr>`).join('')}</tbody></table>`
     : '<p>Noch leer. Jedes zu Ende gespielte Spiel landet hier.</p>';
   const codeForm = server.state === 'code'
     ? `<ul class="plist"><li><input id="code" type="password" placeholder="Familien-Code" aria-label="Familien-Code" autocomplete="current-password" enterkeyhint="done"></li></ul>
@@ -656,8 +682,12 @@ async function wipe() {
 
 function menuDialog() {
   const s = db.settings;
-  const seg = (key, opts) => `<span class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-val='${JSON.stringify(v)}' aria-pressed="${s[key] === v}">${l}</button>`).join('')}</span>`;
+  // Ein fertiges Spiel behält seine Regeln, sonst würde sich sein Ergebnis in der Bestenliste ändern
+  const live = !R && !!G() && !isOver();
+  const ruleSet = live ? G().rules : s;
+  const seg = (key, opts) => `<span class="seg">${opts.map(([v, l]) => `<button data-set="${key}" data-val='${JSON.stringify(v)}' aria-pressed="${(RULES.includes(key) ? ruleSet : s)[key] === v}">${l}</button>`).join('')}</span>`;
   const onoff = key => seg(key, [[false, 'Aus'], [true, 'An']]);
+  const bonus = (R ? R.settings : ruleSet).kind5Bonus;
   openDialog('settings', 'Menü', `<div class="menu">
     <button data-go="new">Neues Spiel</button>
     ${G() && !R ? '<button data-go="players">Mitspieler ändern</button>' : ''}
@@ -665,16 +695,20 @@ function menuDialog() {
     ${G() && isOver() && (!R || R.host) ? '<button data-go="again">Revanche</button>' : ''}
     ${R ? '<button data-go="leave">Raum verlassen</button>' : ''}
     <button data-go="stats">Bestenliste</button>
+    ${legalDocs().map(([k, l]) => `<button data-go="${k}">${l}</button>`).join('')}
     ${document.documentElement.requestFullscreen ? '<button data-go="full">Vollbild an/aus</button>' : ''}
     <div class="set">Aussehen ${seg('theme', [['auto','Auto'],['light','Hell'],['dark','Dunkel']])}</div>
-    ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('bonusKniffel', [[0,'Aus'],[50,'50'],[100,'100']])}</div>`}
-    ${cfg().bonusKniffel ? `<p class="rulenote">Weiterer Fünferpasch: +${cfg().bonusKniffel} Bonus, und den Wurf zusätzlich in ein passendes Feld eintragen (oben bei der Augenzahl, sonst Dreierpasch, Viererpasch oder Chance). Ist nichts frei, ein Feld streichen.</p>` : ''}
-    ${R ? '' : `<div class="set">Fünferpasch zählt als Full House ${onoff('kniffelFull')}</div>`}
+    ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('kind5Bonus', [[0,'Aus'],[50,'50'],[100,'100']])}</div>`}
+    ${bonus ? `<p class="rulenote">Weiterer Fünferpasch: +${bonus} Bonus, und den Wurf zusätzlich in ein passendes Feld eintragen (oben bei der Augenzahl, sonst Dreierpasch, Viererpasch oder Chance). Ist nichts frei, ein Feld streichen.</p>` : ''}
+    ${R ? '' : `<div class="set">Fünferpasch zählt als Full House ${onoff('kind5Full')}</div>`}
+    ${!R && G() && !live ? '<p class="rulenote">Dieses Spiel ist fertig. Geänderte Regeln gelten ab dem nächsten.</p>' : ''}
     ${'wakeLock' in navigator ? `<div class="set">Bildschirm anlassen ${onoff('wake')}</div>` : ''}
   </div>`, b => {
     if (b.dataset.set) {
-      s[b.dataset.set] = JSON.parse(b.dataset.val);
-      syncHistory(); save(); applyTheme(); wake(); render();
+      const key = b.dataset.set, val = JSON.parse(b.dataset.val);
+      s[key] = val;
+      if (live && RULES.includes(key)) G().rules[key] = val;
+      save(); applyTheme(); wake(); render();
       const y = dlg.scrollTop; menuDialog(); dlg.scrollTop = y;
       return;
     }
@@ -687,6 +721,7 @@ function menuDialog() {
     if (go === 'share') share();
     if (go === 'again') rematch();
     if (go === 'stats') statsDialog();
+    if (LEGAL[go]) legalDialog(go);
     if (go === 'full') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
   });
 }
@@ -810,12 +845,14 @@ async function pollOnce() {
 }
 window.addEventListener('online', () => { if (R) pollSoon(); });
 
+/* Ergebnis: ok, und bei einem Fehler retry, wenn ein neuer Versuch sinnvoll ist (kein Netz, Serverfehler) */
 async function roomWrite(body) {
-  if (!R) return;
+  if (!R) return {ok: false, retry: false};
   poll.writes++; poll.seq++;
   try {
     const s = await api({...body, code: R.code, token: R.token});
     if (R && s.status) applyRoomState(s);
+    return {ok: true};
   } catch (e) {
     if (e.status === 403) roomGone('Dein Platz wurde von einem anderen Gerät übernommen.');
     else if (e.status === 404) roomGone('Der Raum wurde geschlossen.');
@@ -824,13 +861,14 @@ async function roomWrite(body) {
       R.rev = 0; R.sig = '';     // beim nächsten Mal den echten Stand holen und neu zeichnen
       setTimeout(pollSoon, 100);
     }
+    return {ok: false, retry: !(e.status >= 400 && e.status < 500)};
   } finally { poll.writes--; poll.seq++; }
 }
 
 function applyLocal(pid, cid, value) {
   const g = G();
   if (value === null) delete g.scores[pid][cid]; else g.scores[pid][cid] = value;
-  if (cid === 'kniffel' && value !== 50) g.extra[pid] = 0;
+  if (cid === 'kind5' && value !== 50) g.extra[pid] = 0;
 }
 function roomSet(pid, cid, value) {
   if (!mayEdit(pid)) return toast('Das ist die Spalte von ' + playerName(pid));
@@ -855,19 +893,33 @@ function roomExtra(pid, n) {
 async function roomUndo() {
   const u = undoStack.pop();
   if (!u || !R || !R.game) return;
+  const round = R.round, g = G();
+  const before = {value: u.cid ? g.scores[u.pid][u.cid] : undefined, extra: g.extra[u.pid] || 0};
+  // Nicht gespeichert: Anzeige zurückdrehen und den Schritt für einen neuen Versuch behalten. Die Fehlermeldung zeigt roomWrite.
+  const failed = (res, extra, step) => {
+    if (!R || !R.game || R.round !== round) return;
+    if (step.cid) applyLocal(u.pid, u.cid, before.value === undefined ? null : before.value);
+    G().extra[u.pid] = extra;
+    if (res.retry) undoStack.push(step);
+    render();
+  };
+  const setExtraTo = n => { G().extra[u.pid] = n; render(); return roomWrite({action: 'room_extra', player: u.pid, n}); };
+
   if (u.extraOnly) {
-    G().extra[u.pid] = u.prevExtra; render();
-    await roomWrite({action: 'room_extra', player: u.pid, n: u.prevExtra});
+    const res = await setExtraTo(u.prevExtra);
+    if (!res.ok) return failed(res, before.extra, u);
   } else {
     const prev = u.prev === undefined ? null : u.prev;
     fresh = null; applyLocal(u.pid, u.cid, prev); render();
-    await roomWrite({action: 'room_set', player: u.pid, cat: u.cid, value: prev});
-    if (R && u.cid === 'kniffel' && prev === 50 && u.prevExtra) {
-      G().extra[u.pid] = u.prevExtra; render();
-      await roomWrite({action: 'room_extra', player: u.pid, n: u.prevExtra});
+    const res = await roomWrite({action: 'room_set', player: u.pid, cat: u.cid, value: prev});
+    if (!res.ok) return failed(res, before.extra, u);
+    if (R && R.game && u.cid === 'kind5' && prev === 50 && u.prevExtra) {
+      const res2 = await setExtraTo(u.prevExtra);
+      if (!res2.ok) return failed(res2, 0, {pid: u.pid, extraOnly: true, prevExtra: u.prevExtra});
     }
   }
-  if (R && R.game && !isOver()) announcedEnd = null;
+  if (!R) return;
+  if (R.game && !isOver()) announcedEnd = null;
   toast('Zurückgenommen');
 }
 function roomAgain() { closeDialog(); return roomWrite({action: 'room_again'}); }
@@ -927,9 +979,9 @@ function lobbyView(force) {
     : `<p class="lead">${esc(R.players[0].name)} startet das Spiel, sobald alle da sind. Raumcode: <b class="codeline">${R.code}</b></p>`;
   openDialog('lobby', R.host ? 'Mitspieler einladen' : 'Du bist dabei', `${invite}
     <h3 class="sub">Am Tisch (${n})</h3><ul class="seats">${seats}</ul>
-    ${n < MAX_PLAYERS ? '<p class="more">Weitere Mitspieler können noch beitreten</p>' : ''}
+    <p class="more">${n < MAX_PLAYERS ? 'Weitere Mitspieler können noch beitreten' : `Der Raum ist voll, alle ${MAX_PLAYERS} Plätze sind besetzt`}</p>
     ${R.host ? `<button class="btn solid wide" data-start ${n < 2 ? 'disabled' : ''}>${n < 2 ? 'Warte auf Mitspieler' : `Spiel mit ${n} Spielern starten`}</button>
-      <p class="typed-note">Wer später kommt, kann bis zum ersten Eintrag noch einsteigen.</p>` : ''}
+      ${n < MAX_PLAYERS ? '<p class="typed-note">Wer später kommt, kann bis zum ersten Eintrag noch einsteigen.</p>' : ''}` : ''}
     <button class="btn quiet wide" data-leave>${R.host ? 'Raum schließen' : 'Raum verlassen'}</button>`, async b => {
       if (b.hasAttribute('data-copy')) toast(await copyText(link) ? 'Link kopiert' : 'Kopieren ging nicht');
       else if (b.hasAttribute('data-share')) shareLink(link);
@@ -998,14 +1050,14 @@ async function enterRoom(body) {
 function hostDialog() {
   const s = db.settings;
   const rule = (label, key, opts) => `<div class="set">${label} <span class="seg">${opts.map(([v, l]) => `<button data-rule="${key}" data-val='${JSON.stringify(v)}' aria-pressed="${s[key] === v}">${l}</button>`).join('')}</span></div>`;
-  const rules = `<div class="roomrules">${rule('Bonus für weitere Fünferpasche', 'bonusKniffel', [[0, 'Aus'], [50, '50'], [100, '100']])}
-    ${rule('Fünferpasch zählt als Full House', 'kniffelFull', [[false, 'Aus'], [true, 'An']])}</div>
+  const rules = `<div class="roomrules">${rule('Bonus für weitere Fünferpasche', 'kind5Bonus', [[0, 'Aus'], [50, '50'], [100, '100']])}
+    ${rule('Fünferpasch zählt als Full House', 'kind5Full', [[false, 'Aus'], [true, 'An']])}</div>
     <p class="typed-note">Die Regeln gelten für alle im Raum und lassen sich später nicht mehr ändern.</p>`;
   const chips = db.names.slice(0, 6);
   const create = () => {
     const name = dlg.querySelector('#hn').value.trim();
     if (!name) return toast('Bitte gib deinen Namen ein');
-    enterRoom({action: 'room_create', name, bonus: s.bonusKniffel, kfull: s.kniffelFull});
+    enterRoom({action: 'room_create', name, bonus: s.kind5Bonus, kfull: s.kind5Full});
   };
   openDialog('players', 'Raum anlegen', `<p class="lead">Du bist Spielleiter. Die anderen kommen per Link oder QR-Code dazu.</p>
     <ul class="plist"><li><input id="hn" value="${esc(db.names[0] || '')}" maxlength="14" placeholder="Dein Name" aria-label="Dein Name" autocomplete="off" enterkeyhint="go"></li></ul>
@@ -1013,8 +1065,8 @@ function hostDialog() {
     ${rules}
     <button class="btn solid wide" data-create>Raum anlegen</button>`, b => {
       if (b.dataset.rule) {
-        s[b.dataset.rule] = JSON.parse(b.dataset.val);
-        syncHistory(); save(); render();
+        s[b.dataset.rule] = JSON.parse(b.dataset.val);   // gilt für den neuen Raum, nicht für das Spiel auf diesem Gerät
+        save();
         b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
       }
       else if (b.dataset.chip !== undefined) dlg.querySelector('#hn').value = b.dataset.chip;
@@ -1038,6 +1090,10 @@ async function joinDialog(code) {
   const who = [here.length ? `${joinNames(here)} ${here.length > 1 ? 'sind' : 'ist'} schon da.` : '',
     away.length ? `${joinNames(away)} ${away.length > 1 ? 'sind' : 'ist'} gerade nicht verbunden.` : ''].filter(Boolean).join(' ');
   const claimable = info.players.filter(p => p.claimable);
+  const blocked = {
+    done: 'Dieses Spiel ist schon zu Ende.',
+    full: `Der Raum ist voll, alle ${MAX_PLAYERS} Plätze sind besetzt.`,
+  }[info.block] || 'Das Spiel läuft schon, ein Beitritt ist nicht mehr möglich.';
   const join = () => {
     const name = dlg.querySelector('#jn').value.trim();
     if (!name) return toast('Bitte gib deinen Namen ein');
@@ -1046,7 +1102,7 @@ async function joinDialog(code) {
   openDialog('join', `${esc(info.host)} lädt dich zum Würfeln ein`, `<p class="lead">Raum ${esc(info.code)}. ${who}</p>
     ${info.canJoin ? `<label class="field"><span>Dein Name</span><input id="jn" value="${esc(db.names[0] || '')}" maxlength="14" autocomplete="off" enterkeyhint="go"></label>
       <button class="btn solid wide" data-join>Mitspielen</button>`
-      : `<p class="lead">${info.status === 'done' ? 'Dieses Spiel ist schon zu Ende.' : 'Das Spiel läuft schon, und alle Plätze haben einen Eintrag.'}</p>`}
+      : `<p class="lead"><b>${blocked}</b></p>`}
     ${claimable.length ? `<hr><p class="lead">Du warst schon dabei und hast die Seite neu geöffnet? Tippe auf deinen Namen.</p>
       <div class="chips">${claimable.map(p => `<button data-claim="${p.id}">${esc(p.name)}</button>`).join('')}</div>` : ''}
     <p class="note">Du trägst nur in deiner eigenen Spalte ein. Die Punkte der anderen siehst du sofort.</p>`, b => {
@@ -1058,6 +1114,23 @@ async function joinDialog(code) {
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); join(); } });
     if (matchMedia('(pointer: fine)').matches) input.select();
   }
+}
+
+/* ---------- Impressum und Datenschutz ---------- */
+// Erscheint nur, wenn auf dem Server impressum.txt oder datenschutz.txt ausgefüllt ist
+const LEGAL = {impressum: 'Impressum', datenschutz: 'Datenschutz'};
+const legalDocs = () => Object.entries(LEGAL).filter(([k]) => db.legal[k]);
+function legalLinks() {
+  const html = legalDocs().map(([k, l]) => `<button data-act="legal" data-doc="${k}">${l}</button>`).join('');
+  document.querySelectorAll('.legal').forEach(el => { el.innerHTML = html; el.hidden = !html; });
+}
+function legalDialog(doc) { openDialog('legaldoc', LEGAL[doc], `<div class="legaltext">${esc(db.legal[doc])}</div>`); }
+async function loadLegal() {
+  if (!/^https?:$/.test(location.protocol)) return;
+  try {
+    const data = await (await fetch('api.php?info=1', {cache: 'no-store'})).json();
+    if (data.legal) { db.legal = data.legal; save(); legalLinks(); }
+  } catch (e) { /* offline: der zuletzt geladene Stand bleibt */ }
 }
 
 /* ---------- Drumherum ---------- */
@@ -1094,6 +1167,7 @@ const actions = {
   extra: b => extraDialog(b.dataset.p),
   players: () => R || playersDialog('edit'),
   menu: menuDialog, undo, dice: diceDialog, rank: () => isOver() ? finalDialog() : rankDialog(),
+  legal: b => legalDialog(b.dataset.doc),
   again: rematch, stats: () => statsDialog(), new: startNew,
 };
 function rankDialog() {
@@ -1140,16 +1214,18 @@ document.addEventListener('keydown', e => {
 });
 
 window.addEventListener('resize', () => { render(); });
-window.addEventListener('storage', e => { if (e.key === KEY && e.newValue) { db = JSON.parse(e.newValue); undoStack = []; applyTheme(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY && e.newValue) { db = parseDb(e.newValue); undoStack = []; applyTheme(); render(); } });
 
 document.querySelectorAll('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
 applyTheme();
 fresh = null;
 render();
 if (G() && isOver()) announcedEnd = G().id;
+legalLinks();
 startUp();
 wake();
 sync();
+loadLegal();
 
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol))
   navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -9,6 +9,8 @@ if (!defined('WB_API')) {
 }
 
 const ROOM_TTL = 172800;   // Räume ohne Aktivität verfallen nach 2 Tagen
+const UNUSED_TTL = 7200;   // Räume ohne einen einzigen Eintrag schon, wenn 2 Stunden niemand da war
+const UNUSED_FULL = 600;   // und nach 10 Minuten, wenn sonst kein Platz für neue Räume wäre
 const ROOM_MAX = 300;      // so viele offene Räume gleichzeitig
 const ONLINE_SECS = 8;     // so lange gilt ein Spieler nach seiner letzten Anfrage als online
 const CLAIM_SECS = 20;     // danach darf jemand seinen Platz per Namen übernehmen
@@ -18,25 +20,23 @@ const CAT_RULES = [
     'ones' => ['upper', 1], 'twos' => ['upper', 2], 'threes' => ['upper', 3],
     'fours' => ['upper', 4], 'fives' => ['upper', 5], 'sixes' => ['upper', 6],
     'kind3' => ['sum', 0], 'kind4' => ['sum', 0], 'full' => ['fixed', 25],
-    'small' => ['fixed', 30], 'large' => ['fixed', 40], 'kniffel' => ['fixed', 50], 'chance' => ['sum', 0],
+    'small' => ['fixed', 30], 'large' => ['fixed', 40], 'kind5' => ['fixed', 50], 'chance' => ['sum', 0],
 ];
 
-function roomDb(): PDO
+/** Unbenutzte Räume löschen, in denen seit $idle Sekunden niemand war */
+function dropUnused(PDO $db, int $now, int $idle): void
 {
-    $db = database();
-    $db->exec('CREATE TABLE IF NOT EXISTS rooms (
-        code TEXT PRIMARY KEY, status TEXT NOT NULL, round INTEGER NOT NULL DEFAULT 1,
-        starter INTEGER NOT NULL DEFAULT 0, bonus INTEGER NOT NULL DEFAULT 0, kfull INTEGER NOT NULL DEFAULT 0,
-        rev INTEGER NOT NULL DEFAULT 1, last TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)');
-    $db->exec('CREATE TABLE IF NOT EXISTS room_players (
-        room TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
-        id TEXT NOT NULL, seat INTEGER NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL,
-        host INTEGER NOT NULL DEFAULT 0, scores TEXT NOT NULL DEFAULT \'{}\', extra INTEGER NOT NULL DEFAULT 0,
-        seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room, id))');
-    return $db;
+    $db->prepare('DELETE FROM rooms WHERE round = 1 AND status <> \'done\' AND NOT EXISTS (
+        SELECT 1 FROM room_players p WHERE p.room = rooms.code AND (p.seen >= ? OR p.scores <> \'{}\'))')->execute([$now - $idle]);
 }
 
-function roomRow(PDO $db, $code): array
+function purgeRooms(PDO $db, int $now): void
+{
+    $db->prepare('DELETE FROM rooms WHERE updated_at < ?')->execute([$now - ROOM_TTL]);
+    dropUnused($db, $now, UNUSED_TTL);
+}
+
+function findRoom(PDO $db, $code): ?array
 {
     $code = is_string($code) ? strtoupper(trim($code)) : '';
     if (!preg_match('/^[A-HJ-NP-Z2-9]{4}$/D', $code)) {
@@ -44,8 +44,26 @@ function roomRow(PDO $db, $code): array
     }
     $st = $db->prepare('SELECT * FROM rooms WHERE code = ?');
     $st->execute([$code]);
-    $row = $st->fetch(PDO::FETCH_ASSOC);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function roomRow(PDO $db, $code): array
+{
+    $row = findRoom($db, $code);
     if (!$row) {
+        fail('Diesen Raum gibt es nicht (mehr).', 404);
+    }
+    return $row;
+}
+
+/** Wie roomRow, für Anfragen von außen: zählt Fehlversuche, damit niemand Raumcodes durchprobiert.
+    Nicht innerhalb einer Transaktion aufrufen, sonst geht der Zähler beim Abbruch verloren. */
+function guessedRoom(PDO $db, $code): array
+{
+    checkLimit($db, 'room');
+    $row = findRoom($db, $code);
+    if (!$row) {
+        countLimit($db, 'room');
         fail('Diesen Raum gibt es nicht (mehr).', 404);
     }
     return $row;
@@ -58,7 +76,7 @@ function roomSeats(PDO $db, string $code): array
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function authSeat(array $seats, $token): array
+function seatOf(array $seats, $token): ?array
 {
     if (is_string($token) && $token !== '') {
         foreach ($seats as $s) {
@@ -67,7 +85,16 @@ function authSeat(array $seats, $token): array
             }
         }
     }
-    fail('Du gehörst nicht (mehr) zu diesem Raum.', 403);
+    return null;
+}
+
+function authSeat(array $seats, $token): array
+{
+    $seat = seatOf($seats, $token);
+    if (!$seat) {
+        fail('Du gehörst nicht (mehr) zu diesem Raum.', 403);
+    }
+    return $seat;
 }
 
 function cleanName($name): string
@@ -117,7 +144,7 @@ function seatTotals(array $scores, int $extra, int $bonus): array
         }
     }
     $total = $upper + ($upper >= 63 ? 35 : 0) + $lower + $extra * $bonus;
-    $count = (($scores['kniffel'] ?? null) === 50 ? 1 : 0) + $extra;
+    $count = (($scores['kind5'] ?? null) === 50 ? 1 : 0) + $extra;
     return [$total, $count];
 }
 
@@ -133,7 +160,8 @@ function allComplete(array $seats): bool
 
 function gameIdOf(array $room): string
 {
-    return 'r' . strtolower($room['code']) . $room['round'];
+    // Räume aus der Zeit vor der uid behalten ihre alte ID, bis sie verfallen
+    return 'r' . ($room['uid'] !== '' ? $room['uid'] : strtolower($room['code'])) . $room['round'];
 }
 
 /** Ergebnis in die Bestenliste (läuft innerhalb einer Transaktion) */
@@ -145,7 +173,7 @@ function saveResults(PDO $db, array $room, array $seats): void
     $when = $st->fetchColumn();
     $db->prepare('DELETE FROM games WHERE id = ?')->execute([$id]);
     $db->prepare('INSERT INTO games (id, played_at) VALUES (?, ?)')->execute([$id, $when !== false ? (int)$when : (int)(microtime(true) * 1000)]);
-    $ins = $db->prepare('INSERT INTO results (game_id, seat, name, total, kniffel) VALUES (?, ?, ?, ?, ?)');
+    $ins = $db->prepare('INSERT INTO results (game_id, seat, name, total, kind5) VALUES (?, ?, ?, ?, ?)');
     foreach ($seats as $i => $s) {
         [$total, $count] = seatTotals(seatScores($s), (int)$s['extra'], (int)$room['bonus']);
         $ins->execute([$id, $i, $s['name'], min(2000, $total), min(20, $count)]);
@@ -198,7 +226,7 @@ function roomState(PDO $db, string $code, array $me, ?int $knownRev = null): arr
     return [
         'ok' => true, 'code' => $room['code'], 'rev' => (int)$room['rev'], 'status' => $room['status'],
         'round' => (int)$room['round'], 'starter' => (int)$room['starter'],
-        'settings' => ['bonusKniffel' => (int)$room['bonus'], 'kniffelFull' => (bool)$room['kfull']],
+        'settings' => ['kind5Bonus' => (int)$room['bonus'], 'kind5Full' => (bool)$room['kfull']],
         'you' => $me['id'], 'host' => (bool)$me['host'], 'hostId' => $hostId,
         'players' => $players, 'scores' => (object)$scores, 'extra' => (object)$extra,
         'last' => $room['last'] ? json_decode((string)$room['last'], true) : null,
@@ -215,12 +243,16 @@ function hasEntries(array $seats): bool
     return false;
 }
 
-function canJoin(array $room, array $seats): bool
+/** Warum niemand mehr beitreten kann: 'done', 'running', 'full' oder '' (Beitritt möglich) */
+function joinBlock(array $room, array $seats): string
 {
-    if (count($seats) >= MAX_SEATS) {
-        return false;
+    if ($room['status'] === 'done') {
+        return 'done';
     }
-    return $room['status'] === 'lobby' || ($room['status'] === 'playing' && !hasEntries($seats));
+    if ($room['status'] !== 'lobby' && hasEntries($seats)) {
+        return 'running';
+    }
+    return count($seats) >= MAX_SEATS ? 'full' : '';
 }
 
 function newToken(): string
@@ -230,7 +262,7 @@ function newToken(): string
 
 function handleRoom(string $action, array $body): void
 {
-    $db = roomDb();
+    $db = database();
     $now = time();
     $code = $body['code'] ?? null;
 
@@ -239,8 +271,15 @@ function handleRoom(string $action, array $body): void
         $bonus = $body['bonus'] ?? 0;
         $bonus = in_array($bonus, [0, 50, 100], true) ? $bonus : 0;
         $db->exec('BEGIN IMMEDIATE');
-        $db->prepare('DELETE FROM rooms WHERE updated_at < ?')->execute([$now - ROOM_TTL]);
-        if ((int)$db->query('SELECT COUNT(*) FROM rooms')->fetchColumn() >= ROOM_MAX) {
+        checkLimit($db, 'create');
+        purgeRooms($db, $now);
+        $isFull = function () use ($db): bool {
+            return (int)$db->query('SELECT COUNT(*) FROM rooms')->fetchColumn() >= ROOM_MAX;
+        };
+        if ($isFull()) {
+            dropUnused($db, $now, UNUSED_FULL);
+        }
+        if ($isFull()) {
             fail('Gerade sind zu viele Räume offen. Bitte später noch einmal.', 503);
         }
         $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -252,19 +291,20 @@ function handleRoom(string $action, array $body): void
             }
             $exists->execute([$new]);
         } while ($exists->fetchColumn());
-        $db->prepare('INSERT INTO rooms (code, status, bonus, kfull, created_at, updated_at) VALUES (?, \'lobby\', ?, ?, ?, ?)')
-           ->execute([$new, $bonus, !empty($body['kfull']) ? 1 : 0, $now, $now]);
+        $db->prepare('INSERT INTO rooms (code, uid, status, bonus, kfull, created_at, updated_at) VALUES (?, ?, \'lobby\', ?, ?, ?, ?)')
+           ->execute([$new, bin2hex(random_bytes(8)), $bonus, !empty($body['kfull']) ? 1 : 0, $now, $now]);
         $token = newToken();
         $id = 'p' . bin2hex(random_bytes(3));
         $db->prepare('INSERT INTO room_players (room, id, seat, name, token, host, seen) VALUES (?, ?, 0, ?, ?, 1, ?)')
            ->execute([$new, $id, $name, $token, $now]);
+        countLimit($db, 'create');
         $db->exec('COMMIT');
         $me = authSeat(roomSeats($db, $new), $token);
         out(roomState($db, $new, $me) + ['token' => $token]);
     }
 
     if ($action === 'room_peek') {
-        $room = roomRow($db, $code);
+        $room = guessedRoom($db, $code);
         $seats = roomSeats($db, $room['code']);
         $host = '';
         $list = [];
@@ -276,10 +316,11 @@ function handleRoom(string $action, array $body): void
                        'claimable' => $now - (int)$s['seen'] > CLAIM_SECS];
         }
         out(['ok' => true, 'code' => $room['code'], 'host' => $host, 'status' => $room['status'],
-             'canJoin' => canJoin($room, $seats), 'players' => $list]);
+             'canJoin' => joinBlock($room, $seats) === '', 'block' => joinBlock($room, $seats), 'players' => $list]);
     }
 
     if ($action === 'room_join') {
+        guessedRoom($db, $code);
         $db->exec('BEGIN IMMEDIATE');
         $room = roomRow($db, $code);
         $seats = roomSeats($db, $room['code']);
@@ -302,8 +343,9 @@ function handleRoom(string $action, array $body): void
                ->execute([$token, $now, $room['code'], $seat['id']]);
         } else {
             $name = cleanName($body['name'] ?? null);
-            if (!canJoin($room, $seats)) {
-                fail(count($seats) >= MAX_SEATS ? 'Der Raum ist voll.' : 'Das Spiel läuft schon.', 409);
+            $block = joinBlock($room, $seats);
+            if ($block !== '') {
+                fail($block === 'full' ? 'Der Raum ist voll.' : ($block === 'done' ? 'Dieses Spiel ist schon zu Ende.' : 'Das Spiel läuft schon.'), 409);
             }
             foreach ($seats as $s) {
                 if (mb_strtolower_safe($s['name']) === mb_strtolower_safe($name)) {
@@ -321,9 +363,14 @@ function handleRoom(string $action, array $body): void
     }
 
     // ab hier ist ein Platz im Raum nötig
-    $room = roomRow($db, $code);
-    $seats = roomSeats($db, $room['code']);
-    $me = authSeat($seats, $body['token'] ?? null);
+    $room = findRoom($db, $code);
+    $seats = $room ? roomSeats($db, $room['code']) : [];
+    $me = seatOf($seats, $body['token'] ?? null);
+    if (!$room || !$me) {
+        // Wer einen gültigen Platz hat, spielt weiter, auch wenn jemand am selben Anschluss Codes durchprobiert
+        $room = guessedRoom($db, $code);
+        $me = authSeat(roomSeats($db, $room['code']), $body['token'] ?? null);
+    }
     if ($now - (int)$me['seen'] >= 3) {
         $db->prepare('UPDATE room_players SET seen = ? WHERE room = ? AND id = ?')->execute([$now, $room['code'], $me['id']]);
     }
@@ -378,7 +425,7 @@ function handleRoom(string $action, array $body): void
         } else {
             $scores[$cat] = $body['value'];
         }
-        if ($cat === 'kniffel' && $body['value'] !== 50) {
+        if ($cat === 'kind5' && $body['value'] !== 50) {
             $extra = 0;
         }
         $db->prepare('UPDATE room_players SET scores = ?, extra = ? WHERE room = ? AND id = ?')
@@ -398,7 +445,7 @@ function handleRoom(string $action, array $body): void
         if ($target['id'] !== $me['id'] && !$me['host']) {
             fail('Du darfst nur in deiner eigenen Spalte eintragen.', 403);
         }
-        if ($n > 0 && (seatScores($target)['kniffel'] ?? null) !== 50) {
+        if ($n > 0 && (seatScores($target)['kind5'] ?? null) !== 50) {
             fail('Den Bonus gibt es erst nach 50 Punkten im Fünferpasch.', 400);
         }
         $db->prepare('UPDATE room_players SET extra = ? WHERE room = ? AND id = ?')->execute([$n, $room['code'], $target['id']]);

@@ -1,0 +1,9 @@
+Angaben zum Anbieter dieser Seite
+
+[[Vorname Nachname]]
+[[Straße Hausnummer]]
+[[PLZ Ort]]
+
+Kontakt
+E-Mail: [[adresse@example.de]]
+Telefon: [[Nummer, oder diese Zeile löschen]]

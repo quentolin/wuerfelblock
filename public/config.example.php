@@ -7,4 +7,9 @@
 // Gesetzt (empfohlen): jedes Gerät fragt einmal danach.
 return [
     'code' => '',
+
+    // Nur auf true setzen, wenn die Seite hinter einem eigenen Reverse-Proxy oder CDN läuft.
+    // Sonst zählen dort alle Besucher als ein Anschluss, und einer kann alle anderen aussperren.
+    // Ohne Proxy unbedingt false lassen, sonst lässt sich die Bremse gegen Durchprobieren umgehen.
+    'proxy' => false,
 ];
