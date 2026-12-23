@@ -10,6 +10,7 @@ Digitaler Punkteblock für das Würfelspiel mit fünf Würfeln, für Handy, Tabl
 - Werte antippen oder den Wurf eingeben und das passende Feld wählen
 - Rückgängig, Revanche, heller und dunkler Modus, Tastaturbedienung
 - Gemeinsame Bestenliste in SQLite, offline gespielte Spiele werden nachgetragen
+- Die zehn besten und die zehn schlechtesten Ergebnisse mit Datum
 - Optional: Mehrspieler, bei dem jeder am eigenen Handy seine Spalte ausfüllt (siehe unten)
 - Als Web-App installierbar (über https) und offline nutzbar
 - Keine Anfragen an fremde Server

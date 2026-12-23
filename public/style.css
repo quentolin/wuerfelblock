@@ -257,6 +257,13 @@ dialog::backdrop{background:#06151799}
 .stats th:first-child,.stats thead th:first-child{border-right:0}
 .stats thead th{position:static;height:32px;font-size:14px;color:var(--print)}
 .stats td:first-child{font:700 19px var(--pen-font);color:var(--pen)}
+.tophead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:22px 0 6px;padding-left:6px}
+.tophead h3{margin:0;font-size:18px;color:var(--print)}
+.stats.toplist td:first-child{font:inherit;color:var(--dim)}
+.stats.toplist th:first-child,.stats.toplist td:first-child{width:1%;white-space:nowrap}
+.stats.toplist th:nth-child(2),.stats.toplist td:nth-child(2){text-align:left}
+.stats.toplist td:nth-child(2){font:700 19px var(--pen-font);color:var(--pen);overflow-wrap:anywhere}
+.stats.toplist td:nth-child(3){font-weight:700}
 .final .rank li{border-bottom:1px solid var(--rule);padding:8px 0}
 .final .rank .pos,.final .rank small{color:var(--dim)}
 .final .rank .n,.final .rank .t{color:var(--pen)}

@@ -620,6 +620,23 @@ async function share() {
   } catch (e) { if (e.name !== 'AbortError') toast('Teilen ging nicht'); }
 }
 
+const TOP = 10;
+let topWorst = false;   // Auswahl unter der Bestenliste: beste oder schlechteste Ergebnisse
+/* Die zehn besten oder schlechtesten Einzelergebnisse. Gleiche Punktzahl teilt sich den Platz, das ältere steht oben. */
+function topList() {
+  const all = db.history.flatMap(h => h.players.map(p => ({name: p.name, total: p.total, date: h.date})));
+  if (!all.length) return '';
+  all.sort((a, b) => (topWorst ? a.total - b.total : b.total - a.total) || a.date - b.date);
+  let pos = 0;
+  const rows = all.slice(0, TOP).map((r, i, list) => {
+    if (!i || r.total !== list[i - 1].total) pos = i + 1;
+    const day = new Date(r.date).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
+    return `<tr><td>${pos}.</td><td>${esc(r.name)}</td><td>${r.total}</td><td>${day}</td></tr>`;
+  }).join('');
+  const tab = (worst, label) => `<button data-top="${worst ? 'worst' : 'best'}" aria-pressed="${topWorst === worst}">${label}</button>`;
+  return `<div class="tophead"><h3>Top ${TOP}</h3><span class="seg">${tab(false, 'Beste')}${tab(true, 'Schlechteste')}</span></div>
+    <table class="stats toplist"><thead><tr><th>Platz</th><th>Name</th><th>Punkte</th><th>Datum</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
 function statsDialog(synced) {
   const by = new Map();
   db.history.forEach(h => {
@@ -653,7 +670,12 @@ function statsDialog(synced) {
   const wipeBtn = server.state === 'ok' && server.canWipe && rows.length
     ? '<button class="btn quiet wide" data-wipe>Bestenliste löschen</button>' : '';
   const y = dlg.scrollTop, typed = dlg.querySelector('#code')?.value;
-  openDialog('stats', 'Bestenliste', `${table}<p class="typed-note" role="status">${status}</p>${codeForm}${wipeBtn}`, b => {
+  openDialog('stats', 'Bestenliste', `${table}${topList()}<p class="typed-note" role="status">${status}</p>${codeForm}${wipeBtn}`, b => {
+    if (b.dataset.top) {
+      topWorst = b.dataset.top === 'worst';
+      statsDialog(true);
+      dlg.querySelector(`[data-top=${b.dataset.top}]`).focus({preventScroll: true});
+    }
     if (b.hasAttribute('data-code')) enterCode();
     if (b.hasAttribute('data-wipe')) confirmDialog('Bestenliste löschen?', 'Alle gespeicherten Ergebnisse werden für alle Geräte vom Server entfernt.', 'Löschen', wipe);
   });
