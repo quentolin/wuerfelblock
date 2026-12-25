@@ -10,7 +10,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Würfelblock">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- Nicht black-translucent: damit zeichnet iOS ab Version 26 die Kopfzeile unscharf und lässt unten einen Streifen frei.
+     iOS liest den Wert nur beim Hinzufügen zum Home-Bildschirm. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">

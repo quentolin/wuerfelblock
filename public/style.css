@@ -47,6 +47,8 @@ dialog:focus{outline:none}
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;padding:6px 12px;color:var(--on-table);min-height:50px}
+/* Als installierte App: iOS färbt die Statusleiste nach einer festen, deckenden Fläche ganz oben */
+@media (display-mode:standalone){ .top{position:sticky;top:0;background-color:var(--table)} }
 .brand{font:700 25px/1.4 var(--pen-font);white-space:nowrap}
 .turn{flex:1;min-width:0;text-align:right;color:var(--on-table-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .turn b{color:var(--on-table);font-weight:700;font-size:19px}
