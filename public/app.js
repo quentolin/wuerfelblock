@@ -717,7 +717,6 @@ function menuDialog() {
     ${G() && isOver() && (!R || R.host) ? '<button data-go="again">Revanche</button>' : ''}
     ${R ? '<button data-go="leave">Raum verlassen</button>' : ''}
     <button data-go="stats">Bestenliste</button>
-    ${legalDocs().map(([k, l]) => `<button data-go="${k}">${l}</button>`).join('')}
     ${document.documentElement.requestFullscreen ? '<button data-go="full">Vollbild an/aus</button>' : ''}
     <div class="set">Aussehen ${seg('theme', [['auto','Auto'],['light','Hell'],['dark','Dunkel']])}</div>
     ${R ? '' : `<div class="set">Bonus für weitere Fünferpasche ${seg('kind5Bonus', [[0,'Aus'],[50,'50'],[100,'100']])}</div>`}
@@ -725,7 +724,7 @@ function menuDialog() {
     ${R ? '' : `<div class="set">Fünferpasch zählt als Full House ${onoff('kind5Full')}</div>`}
     ${!R && G() && !live ? '<p class="rulenote">Dieses Spiel ist fertig. Geänderte Regeln gelten ab dem nächsten.</p>' : ''}
     ${'wakeLock' in navigator ? `<div class="set">Bildschirm anlassen ${onoff('wake')}</div>` : ''}
-  </div>`, b => {
+  </div>${legalDocs().length ? `<p class="menulegal">${legalDocs().map(([k, l]) => `<button data-go="${k}">${l}</button>`).join('')}</p>` : ''}`, b => {
     if (b.dataset.set) {
       const key = b.dataset.set, val = JSON.parse(b.dataset.val);
       s[key] = val;
